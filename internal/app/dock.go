@@ -381,7 +381,7 @@ func (a *App) transferTaskRow(c *ui.Context, t *ui.Theme, task *transferTask) {
 		statusColor = colRed
 	}
 
-	ui.Box(c).FillWidth().MarginLeft(14).Padding(9, 10).Radius(7).
+	ui.Box(c).FillWidth().Padding(9, 10).Radius(7).
 		Background(colPanel2.Alpha(0.55)).Border(1, colLine).Children(func() {
 		ui.Row(c).Gap(9).AlignItems(ui.Start).Children(func() {
 			iconEl(c, transferIcon(task.kind, task.label), 13, statusColor)
@@ -392,13 +392,6 @@ func (a *App) transferTaskRow(c *ui.Context, t *ui.Theme, task *transferTask) {
 					ui.Text(c, fmt.Sprintf("%s · %d%%", status, pct)).FontSize(9).
 						Font("Cascadia Code").TextColor(statusColor)
 				})
-				if task.server != "" {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						iconEl(c, iconServer, 9, colViolet)
-						ui.Text(c, shortLabel(task.server, 48)).FontSize(8).
-							TextColor(colMuted).NoWrap()
-					})
-				}
 				if task.target != "" {
 					ui.Text(c, transferTargetLabel(task.kind, shortLabel(task.target, 60))).FontSize(8.3).
 						Font("Cascadia Code").TextColor(colMuted2).NoWrap()
