@@ -109,6 +109,9 @@ type transferTask struct {
 	status          transferStatus
 	done            int64
 	total           int64
+	speed           float64
+	speedAt         time.Time
+	speedDone       int64
 	err             string
 	cancel          context.CancelFunc
 	cancelRequested bool
@@ -324,6 +327,9 @@ func (a *App) startTransferTask(task *transferTask) {
 	task.cancelRequested = false
 	task.status = transferRunning
 	task.err = ""
+	task.speed = 0
+	task.speedAt = time.Time{}
+	task.speedDone = task.done
 	a.persistTransferTask(task)
 	id := task.id
 	go func() {
@@ -332,6 +338,7 @@ func (a *App) startTransferTask(task *transferTask) {
 				if current := a.transferTaskByID(id); current != nil {
 					current.done = done
 					current.total = total
+					updateTransferSpeed(current, done, time.Now())
 					if time.Since(current.lastPersist) >= time.Second {
 						current.lastPersist = time.Now()
 						a.persistTransferTask(current)
@@ -341,6 +348,44 @@ func (a *App) startTransferTask(task *transferTask) {
 		})
 		a.post(func() { a.finishTransferTask(id, err) })
 	}()
+}
+
+// updateTransferSpeed keeps a lightly smoothed bytes-per-second estimate.
+// It samples at most twice a second and drops to zero once a transfer has
+// stopped moving for a while.
+func updateTransferSpeed(task *transferTask, done int64, now time.Time) {
+	if task == nil {
+		return
+	}
+	if done < task.speedDone {
+		task.speed = 0
+		task.speedAt = now
+		task.speedDone = done
+		return
+	}
+	if task.speedAt.IsZero() {
+		task.speedAt = now
+		task.speedDone = done
+		return
+	}
+	elapsed := now.Sub(task.speedAt)
+	if elapsed < 500*time.Millisecond {
+		return
+	}
+	delta := done - task.speedDone
+	switch {
+	case delta > 0:
+		sample := float64(delta) / elapsed.Seconds()
+		if task.speed == 0 {
+			task.speed = sample
+		} else {
+			task.speed = task.speed*0.65 + sample*0.35
+		}
+	case elapsed >= 2*time.Second:
+		task.speed = 0
+	}
+	task.speedAt = now
+	task.speedDone = done
 }
 
 func (a *App) finishTransferTask(id int64, err error) {
@@ -381,11 +426,13 @@ func (a *App) finishTransferTask(id int64, err error) {
 
 	if task.cancelRequested || errors.Is(err, context.Canceled) {
 		task.status = transferPaused
+		task.speed = 0
 		task.err = ""
 		a.status = "传输已暂停"
 		a.addTransferRecord(task, transferPaused)
 	} else {
 		task.status = transferFailed
+		task.speed = 0
 		task.err = err.Error()
 		a.status = "传输失败: " + shortLabel(err.Error(), 70)
 		a.addTransferRecord(task, transferFailed)

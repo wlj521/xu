@@ -254,7 +254,7 @@ func (a *App) transferPopover(c *ui.Context, t *ui.Theme) {
 	active, queued, _, _ := a.transferQueueStats()
 	waiting := a.transferWaitingCount()
 	pop := ui.PopoverBase(c, anchor, &a.transferOpen, func(panel ui.Element) {
-		panel.Width(430).MaxHeight(580).Padding(0).Background(colPanel).
+		panel.Width(480).MaxHeight(580).Padding(0).Background(colPanel).
 			Border(1, colLine2).Radius(12).
 			Shadow(0, 20, 50, 0, ui.Hex("#000000").Alpha(0.42)).
 			AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).
@@ -287,7 +287,7 @@ func (a *App) transferPopover(c *ui.Context, t *ui.Theme) {
 				}
 			})
 
-			ui.Scroll(c).MaxHeight(500).Padding(10).Children(func() {
+			ui.Scroll(c).MaxHeight(500).Padding(10, 18, 10, 10).Children(func() {
 				a.transferPanelContent(c, t)
 			})
 		})
@@ -383,11 +383,11 @@ func (a *App) transferTaskRow(c *ui.Context, t *ui.Theme, task *transferTask) {
 
 	ui.Box(c).FillWidth().MarginLeft(14).Padding(9, 10).Radius(7).
 		Background(colPanel2.Alpha(0.55)).Border(1, colLine).Children(func() {
-		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(9).AlignItems(ui.Start).Children(func() {
 			iconEl(c, transferIcon(task.kind, task.label), 13, statusColor)
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, shortLabel(task.label, 30)).FontSize(10).TextColor(colText).NoWrap()
+					ui.Text(c, shortLabel(task.label, 32)).FontSize(10).TextColor(colText).NoWrap()
 					ui.Text(c, "").Grow(1)
 					ui.Text(c, fmt.Sprintf("%s · %d%%", status, pct)).FontSize(9).
 						Font("Cascadia Code").TextColor(statusColor)
@@ -411,32 +411,56 @@ func (a *App) transferTaskRow(c *ui.Context, t *ui.Theme, task *transferTask) {
 					ui.Text(c, shortLabel(task.err, 90)).FontSize(8.2).TextColor(errColor).NoWrap()
 				}
 				ui.Progress(c, float64(pct)/100).FillWidth().Height(3)
-			})
-			ui.Row(c).Gap(4).Children(func() {
-				switch task.status {
-				case transferRunning:
-					if ghostAction(c, t, fmt.Sprintf("transfer-pause-%d", task.id), "暂停", nil).Clicked() {
-						a.cancelTransfer(task.id)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, transferSizeSpeed(task)).FontSize(8.2).
+						Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+					ui.Text(c, "").Grow(1)
+					switch task.status {
+					case transferRunning:
+						if ghostAction(c, t, fmt.Sprintf("transfer-pause-%d", task.id), "暂停", nil).Clicked() {
+							a.cancelTransfer(task.id)
+						}
+					case transferQueued:
+						if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
+							a.removeTransfer(task.id)
+						}
+					case transferPaused, transferFailed:
+						label := "继续"
+						if task.status == transferFailed {
+							label = "重试"
+						}
+						if ghostAction(c, t, fmt.Sprintf("transfer-resume-%d", task.id), label, iconRefresh).Clicked() {
+							a.resumeTransfer(task.id)
+						}
+						if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
+							a.removeTransfer(task.id)
+						}
 					}
-				case transferQueued:
-					if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
-						a.removeTransfer(task.id)
-					}
-				case transferPaused, transferFailed:
-					label := "继续"
-					if task.status == transferFailed {
-						label = "重试"
-					}
-					if ghostAction(c, t, fmt.Sprintf("transfer-resume-%d", task.id), label, iconRefresh).Clicked() {
-						a.resumeTransfer(task.id)
-					}
-					if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
-						a.removeTransfer(task.id)
-					}
-				}
+				})
 			})
 		})
 	})
+}
+
+func transferSizeSpeed(task *transferTask) string {
+	if task == nil {
+		return ""
+	}
+	size := ""
+	switch {
+	case task.total > 0:
+		size = humanSize(task.done) + " / " + humanSize(task.total)
+	case task.done > 0:
+		size = humanSize(task.done)
+	}
+	speed := "—"
+	if task.speed >= 1 {
+		speed = humanSize(int64(task.speed)) + "/s"
+	}
+	if size == "" {
+		return "速度 " + speed
+	}
+	return size + " · 速度 " + speed
 }
 
 func (a *App) transferPanelContent(c *ui.Context, t *ui.Theme) {

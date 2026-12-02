@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/pkg/sftp"
@@ -288,7 +290,7 @@ func TestTransferPanelShowsQueueAndRetry(t *testing.T) {
 	a.transferOpen = true
 	a.transferTasks = []*transferTask{{
 		id: 1, kind: transferUpload, label: "上传 build", target: "/srv/build",
-		status: transferRunning, done: 4, total: 10, server: "prod · root@prod:22",
+		status: transferRunning, done: 4, total: 10, speed: 2, server: "prod · root@prod:22",
 	}, {
 		id: 2, kind: transferDownload, label: "下载 app.log", target: "C:\\tmp\\app.log",
 		status: transferFailed, err: "network", done: 2, total: 10, server: "db · ops@db:2222",
@@ -306,7 +308,7 @@ func TestTransferPanelShowsQueueAndRetry(t *testing.T) {
 	for _, want := range []string{
 		"传输队列", "1 运行 · 0 等待", "1 待继续", "上传 build",
 		"prod · root@prod:22", "db · ops@db:2222", "历史记录", "最近 7 天", "重试",
-		"1 个进行中 · 40%", "1 个待继续",
+		"1 个进行中 · 40%", "1 个待继续", "4 B / 10 B · 速度 2 B/s",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("transfer panel missing %q; texts = %q", want, tt.Texts())
@@ -414,5 +416,40 @@ func TestTransferButtonFollowsClearScreen(t *testing.T) {
 	}
 	if transfer.X <= clear.X {
 		t.Fatalf("transfer button at %.1f is not after clear screen at %.1f", transfer.X, clear.X)
+	}
+}
+
+func TestUpdateTransferSpeed(t *testing.T) {
+	task := &transferTask{}
+	t0 := time.Unix(1700000000, 0)
+	updateTransferSpeed(task, 0, t0)
+	if task.speed != 0 {
+		t.Fatalf("initial speed = %v, want 0", task.speed)
+	}
+	updateTransferSpeed(task, 100, t0.Add(time.Second))
+	if task.speed != 100 {
+		t.Fatalf("first sample = %v, want 100", task.speed)
+	}
+	updateTransferSpeed(task, 200, t0.Add(2*time.Second))
+	if math.Abs(task.speed-100) > 0.001 {
+		t.Fatalf("steady sample = %v, want 100", task.speed)
+	}
+	updateTransferSpeed(task, 200, t0.Add(5*time.Second))
+	if task.speed != 0 {
+		t.Fatalf("stalled transfer speed = %v, want 0", task.speed)
+	}
+	updateTransferSpeed(task, 50, t0.Add(6*time.Second))
+	if task.speed != 0 || task.speedDone != 50 {
+		t.Fatalf("regressed progress speed=%v done=%d", task.speed, task.speedDone)
+	}
+}
+
+func TestTransferSizeSpeedLabel(t *testing.T) {
+	task := &transferTask{done: 512, total: 1024, speed: 256}
+	if got, want := transferSizeSpeed(task), "512 B / 1.0 KiB · 速度 256 B/s"; got != want {
+		t.Fatalf("transferSizeSpeed = %q, want %q", got, want)
+	}
+	if got, want := transferSizeSpeed(&transferTask{}), "速度 —"; got != want {
+		t.Fatalf("empty transferSizeSpeed = %q, want %q", got, want)
 	}
 }
