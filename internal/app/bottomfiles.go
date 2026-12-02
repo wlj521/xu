@@ -54,6 +54,10 @@ func (a *App) uploadDropHint(c *ui.Context, b *fileBrowser) {
 }
 
 func (a *App) bottomFileTable(c *ui.Context, t *ui.Theme, b *fileBrowser) {
+	if b.remoteRootOnly {
+		a.remoteRootNotice(c)
+		return
+	}
 	ui.Column(c).FillWidth().FillHeight().Background(colTreeBg).Children(func() {
 		wide := a.dockFileTableWide(c)
 		cols := bottomFileColumns()
@@ -109,6 +113,15 @@ func (a *App) bottomFileTable(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 	})
 }
 
+// remoteRootNotice fills the right pane while the tree's "/" node is
+// selected, so the root listing is not repeated beside the directory tree.
+func (a *App) remoteRootNotice(c *ui.Context) {
+	ui.Column(c).FillWidth().FillHeight().Background(colTreeBg).Center().
+		Padding(24).Children(func() {
+		ui.Text(c, "无内容").FontSize(9.5).TextColor(colMuted2)
+	})
+}
+
 // dockFileTableWide picks the full column set (type, mode, owner) when the
 // window has room, and the compact name/size/date set when it does not.
 func (a *App) dockFileTableWide(c *ui.Context) bool {
@@ -148,6 +161,9 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 		}
 
 		itemCount := fmt.Sprintf("%d 项", len(b.remoteEntries))
+		if b.remoteRootOnly {
+			itemCount = "根目录"
+		}
 		if selected := b.remoteSelection.Len(); selected > 0 {
 			itemCount = fmt.Sprintf("已选 %d / %d 项", selected, len(b.remoteEntries))
 		}

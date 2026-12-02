@@ -126,6 +126,40 @@ func TestFileDockKeepsTreeAndColumnsWithoutHeader(t *testing.T) {
 	}
 }
 
+func TestRemoteRootSelectionShowsPickerNotice(t *testing.T) {
+	_, b, tt := newRemoteDockApp(t)
+	b.remoteRootOnly = true
+	b.remoteEntries = nil
+	b.remoteSel = -1
+	tt.Frame()
+
+	for _, want := range []string{"无内容", "根目录"} {
+		if !tt.HasText(want) {
+			t.Fatalf("root notice missing %q; texts = %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("文件名") || tt.HasText("notes.txt") {
+		t.Fatalf("root contents are still listed; texts = %q", tt.Texts())
+	}
+}
+
+func TestNavigateRemoteRootKeepsRightPaneEmpty(t *testing.T) {
+	_, b, _ := newRemoteDockApp(t)
+	b.client = newTestSFTP(t, t.TempDir())
+	b.treeLoaded["/"] = true
+	b.remoteEntries = []os.FileInfo{fakeInfo{name: "boot", dir: true}}
+
+	a := New()
+	a.stop()
+	a.navigateRemote(b, "/")
+	if !b.remoteRootOnly {
+		t.Fatal("navigating to / did not switch to the tree-only root")
+	}
+	if len(b.remoteEntries) != 0 || b.remoteSel != -1 {
+		t.Fatalf("root navigation kept a table listing: entries=%d sel=%d", len(b.remoteEntries), b.remoteSel)
+	}
+}
+
 func TestFileTableFillsDockWidth(t *testing.T) {
 	_, _, tt := newRemoteDockApp(t)
 	tt.SetSize(2100, 900)

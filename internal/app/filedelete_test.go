@@ -297,6 +297,104 @@ func TestDeleteDialogShowsRemoteTarget(t *testing.T) {
 	}
 }
 
+func TestDeleteSelectedUsesMultiSelection(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"alpha", "beta"} {
+		writeTree(t, filepath.Join(dir, name))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := New()
+	a.stop()
+	a.terms = []*termSession{{ID: 1, Title: "PowerShell 7", local: true}}
+	a.syncTabs()
+	a.bottomFiles = true
+
+	b := newFileBrowser(1, nil, dir, "")
+	b.localMode = true
+	if err := b.setLocalDir(dir); err != nil {
+		t.Fatalf("list %s: %v", dir, err)
+	}
+	a.browsers[1] = b
+	b.localSelection.Add(localFileKey("alpha"))
+	b.localSelection.Add(localFileKey("beta"))
+	b.localSel = -1
+
+	a.deleteSelected(b, false)
+	dt := a.delTarget
+	if dt == nil || dt.count() != 2 || !dt.hasDir() {
+		t.Fatalf("delete target = %+v, want two folders", dt)
+	}
+	if dt.title() != "删除 2 个项目" || dt.label() != "2 个项目" {
+		t.Fatalf("delete labels = %q / %q", dt.title(), dt.label())
+	}
+
+	tt := ui.NewTester(a.View, 1440, 900)
+	tt.Frame()
+	for _, want := range []string{
+		"删除 2 个项目", "2 个项目", "alpha", "beta",
+		"位于 " + shortenMiddle(dir, 58),
+		"文件夹及其中的全部内容都会被删除。",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("multi-delete dialog missing %q; texts = %q", want, tt.Texts())
+		}
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("dialog removed %s before confirmation: %v", name, err)
+		}
+	}
+}
+
+func TestRemoveTargetsDeletesBatchAndSkipsMissing(t *testing.T) {
+	dir := t.TempDir()
+	alpha := filepath.Join(dir, "alpha")
+	beta := filepath.Join(dir, "beta")
+	writeTree(t, alpha)
+	writeTree(t, beta)
+
+	removed, failed, err := removeTargets(context.Background(), false, nil, []string{alpha, beta}, nil)
+	if err != nil || failed != "" {
+		t.Fatalf("removeTargets failed=%q err=%v", failed, err)
+	}
+	if removed != 14 {
+		t.Fatalf("removed %d entries, want 14", removed)
+	}
+	for _, target := range []string{alpha, beta} {
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists: %v", target, err)
+		}
+	}
+
+	// A retry after the first batch already deleted both targets must not
+	// fail on the missing entries.
+	removed, failed, err = removeTargets(context.Background(), false, nil, []string{alpha, beta}, nil)
+	if err != nil || failed != "" || removed != 0 {
+		t.Fatalf("retry removed=%d failed=%q err=%v", removed, failed, err)
+	}
+}
+
+func TestRemoveTargetsRemoteBatch(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, filepath.Join(dir, "alpha"))
+	writeTree(t, filepath.Join(dir, "beta"))
+	client := newTestSFTP(t, dir)
+
+	removed, failed, err := removeTargets(context.Background(), true, client, []string{"alpha", "beta"}, nil)
+	if err != nil || failed != "" {
+		t.Fatalf("remote removeTargets failed=%q err=%v", failed, err)
+	}
+	if removed != 14 {
+		t.Fatalf("remote removed %d entries, want 14", removed)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("remote batch left entries: %v %v", entries, err)
+	}
+}
+
 // localNames lists the local entries, for failure messages.
 func localNames(b *fileBrowser) []string {
 	names := make([]string, 0, len(b.localEntries))

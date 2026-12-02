@@ -48,6 +48,10 @@ type fileBrowser struct {
 	remotePathPick  bool
 	remotePathWait  bool
 	remotePathFocus ui.Handle
+	// remoteRootOnly keeps the remote tree's "/" node as a tree-only
+	// selection: the right pane shows an empty "无内容" state instead of
+	// repeating the root listing.
+	remoteRootOnly  bool
 	remoteEntries   []os.FileInfo
 	remoteSel       int
 	remoteErr       string
@@ -109,7 +113,11 @@ func newFileBrowser(termID int64, client *sftp.Client, localDir, remoteHome stri
 	b.remoteDir = remoteHome
 	b.remotePathInput = remoteHome
 	if client != nil {
-		b.loadRemote()
+		if remoteHome == "/" {
+			b.remoteRootOnly = true
+		} else {
+			b.loadRemote()
+		}
 		b.loadTreeDir("/")
 		b.revealTreePath(remoteHome)
 	}
@@ -532,6 +540,19 @@ func (a *App) navigateRemote(b *fileBrowser, dir string) {
 		return
 	}
 	dir = b.expandRemote(dir)
+	if dir == "/" {
+		b.remoteRootOnly = true
+		b.remoteDir = "/"
+		b.remotePathInput = "/"
+		b.remoteEntries = nil
+		b.remoteSel = -1
+		b.remoteSelection.Clear()
+		b.remoteErr = ""
+		b.loadTreeDir("/")
+		b.revealTreePath("/")
+		a.fileErr = ""
+		return
+	}
 	info, err := b.client.Stat(dir)
 	if err != nil {
 		b.remoteErr = err.Error()
@@ -543,6 +564,7 @@ func (a *App) navigateRemote(b *fileBrowser, dir string) {
 	}
 	b.remoteDir = dir
 	b.remotePathInput = dir
+	b.remoteRootOnly = false
 	b.remoteSel = -1
 	b.remoteErr = ""
 	b.loadRemote()
@@ -557,6 +579,13 @@ func (b *fileBrowser) loadLocal() {
 }
 
 func (b *fileBrowser) loadRemote() {
+	if b.remoteRootOnly {
+		b.remoteEntries = nil
+		b.remoteSel = -1
+		b.remoteSelection.Clear()
+		b.remoteErr = ""
+		return
+	}
 	entries, err := b.client.ReadDir(b.remoteDir)
 	if err != nil {
 		b.remoteErr = err.Error()

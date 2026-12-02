@@ -13,22 +13,58 @@ import (
 	"github.com/pkg/sftp"
 )
 
-// deleteTarget is the entry a delete confirmation was opened for: which
-// browser shows it, and where it lives.
+type deleteEntry struct {
+	name  string
+	isDir bool
+}
+
+// deleteTarget is the batch a delete confirmation was opened for: which
+// browser shows it, where the entries live, and what the user selected.
 type deleteTarget struct {
 	browser *fileBrowser
 	remote  bool
-	name    string
 	dir     string // the folder the entry sits in
-	isDir   bool
+	entries []deleteEntry
 }
 
-// path is the absolute location of the entry, in the browser's flavour.
-func (dt *deleteTarget) path() string {
-	if dt.remote {
-		return path.Join(dt.dir, dt.name)
+func (dt *deleteTarget) paths() []string {
+	out := make([]string, 0, len(dt.entries))
+	for _, entry := range dt.entries {
+		if dt.remote {
+			out = append(out, path.Join(dt.dir, entry.name))
+		} else {
+			out = append(out, filepath.Join(dt.dir, entry.name))
+		}
 	}
-	return filepath.Join(dt.dir, dt.name)
+	return out
+}
+
+func (dt *deleteTarget) count() int { return len(dt.entries) }
+
+func (dt *deleteTarget) hasDir() bool {
+	for _, entry := range dt.entries {
+		if entry.isDir {
+			return true
+		}
+	}
+	return false
+}
+
+func (dt *deleteTarget) label() string {
+	if len(dt.entries) == 1 {
+		return dt.entries[0].name
+	}
+	return fmt.Sprintf("%d 个项目", len(dt.entries))
+}
+
+func (dt *deleteTarget) title() string {
+	if len(dt.entries) == 1 {
+		if dt.entries[0].isDir {
+			return "删除文件夹"
+		}
+		return "删除文件"
+	}
+	return fmt.Sprintf("删除 %d 个项目", len(dt.entries))
 }
 
 // deleteSelected asks before removing the selected entry. The question is the
@@ -36,14 +72,14 @@ func (dt *deleteTarget) path() string {
 // everything inside it, which needs a warning, a progress line and a way to
 // stop, none of which a message box can show.
 func (a *App) deleteSelected(b *fileBrowser, remote bool) {
-	var f os.FileInfo
+	var files []os.FileInfo
 	if remote {
-		f = selectedEntry(b.remoteEntries, b.remoteSel)
+		files = selectedRemoteFiles(b)
 	} else {
-		f = selectedEntry(b.localEntries, b.localSel)
+		files = selectedLocalFiles(b)
 	}
-	if f == nil {
-		a.fileErr = "请先选择一个文件"
+	if len(files) == 0 {
+		a.fileErr = "请先选择要删除的文件或文件夹"
 		return
 	}
 	if remote && b.client == nil {
@@ -61,15 +97,53 @@ func (a *App) deleteSelected(b *fileBrowser, remote bool) {
 	a.delTarget = &deleteTarget{
 		browser: b,
 		remote:  remote,
-		name:    f.Name(),
 		dir:     dir,
-		isDir:   f.IsDir(),
+	}
+	for _, f := range files {
+		a.delTarget.entries = append(a.delTarget.entries, deleteEntry{
+			name:  f.Name(),
+			isDir: f.IsDir(),
+		})
 	}
 	a.delErr = ""
 	a.delRemoved = 0
 	a.delCurrent = ""
 	a.delRunning = false
 	a.delOpen = true
+}
+
+// selectedRemoteFiles returns every chosen row in table order; a browser
+// without a multi-selection falls back to the single highlighted row.
+func selectedRemoteFiles(b *fileBrowser) []os.FileInfo {
+	if b.remoteSelection.Len() > 0 {
+		out := make([]os.FileInfo, 0, b.remoteSelection.Len())
+		for _, f := range b.remoteEntries {
+			if b.remoteSelection.Has(remoteFileKey(f.Name())) {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	if f := selectedEntry(b.remoteEntries, b.remoteSel); f != nil {
+		return []os.FileInfo{f}
+	}
+	return nil
+}
+
+func selectedLocalFiles(b *fileBrowser) []os.FileInfo {
+	if b.localSelection.Len() > 0 {
+		out := make([]os.FileInfo, 0, b.localSelection.Len())
+		for _, f := range b.localEntries {
+			if b.localSelection.Has(localFileKey(f.Name())) {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	if f := selectedEntry(b.localEntries, b.localSel); f != nil {
+		return []os.FileInfo{f}
+	}
+	return nil
 }
 
 // closeDelete drops the dialog and any delete still running behind it.
@@ -108,7 +182,11 @@ func (a *App) startDelete() {
 
 	a.delID++
 	id := a.delID
-	target, remote := dt.path(), dt.remote
+	targets, remote := dt.paths(), dt.remote
+	if len(targets) == 0 {
+		a.delErr = "没有可删除的项目"
+		return
+	}
 	b, client := dt.browser, dt.browser.client
 	ctx, cancel := context.WithCancel(a.ctx)
 
@@ -116,10 +194,10 @@ func (a *App) startDelete() {
 	a.delRunning = true
 	a.delErr = ""
 	a.delRemoved = 0
-	a.delCurrent = target
+	a.delCurrent = targets[0]
 
 	go func() {
-		removed, err := removeTree(ctx, remote, client, target, func(n int, current string) {
+		removed, failed, err := removeTargets(ctx, remote, client, targets, func(n int, current string) {
 			a.post(func() {
 				if a.delID != id {
 					return
@@ -151,9 +229,9 @@ func (a *App) startDelete() {
 				a.delCurrent = ""
 				a.fileErr = ""
 				if removed > 1 {
-					a.status = fmt.Sprintf("已删除 %s · %d 项", dt.name, removed)
+					a.status = fmt.Sprintf("已删除 %s · %d 项", dt.label(), removed)
 				} else {
-					a.status = "已删除 " + dt.name
+					a.status = "已删除 " + dt.label()
 				}
 			case errors.Is(err, context.Canceled):
 				a.delOpen = false
@@ -167,10 +245,34 @@ func (a *App) startDelete() {
 				}
 			default:
 				a.delRemoved = removed
-				a.delErr = describeDeleteError(err, target)
+				a.delErr = describeDeleteError(err, failed)
 			}
 		})
 	}()
+}
+
+// removeTargets walks each selected top-level entry in order. A target that
+// disappeared before its turn is treated as done, so retrying a partly
+// finished batch continues with what is left instead of failing on target 1.
+func removeTargets(ctx context.Context, remote bool, client *sftp.Client, targets []string, report func(removed int, current string)) (removed int, failed string, err error) {
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return removed, target, err
+		}
+		n, err := removeTree(ctx, remote, client, target, func(n int, current string) {
+			if report != nil {
+				report(removed+n, current)
+			}
+		})
+		removed += n
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return removed, target, err
+		}
+	}
+	return removed, "", nil
 }
 
 // describeDeleteError keeps the reason a delete failed without repeating the
@@ -264,10 +366,7 @@ func (a *App) deleteModal(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) deleteHeader(c *ui.Context, dt *deleteTarget) {
-	title, where := "删除文件", "本机磁盘"
-	if dt.isDir {
-		title = "删除文件夹"
-	}
+	title, where := dt.title(), "本机磁盘"
 	if dt.remote {
 		where = "远端 · SFTP"
 	}
@@ -302,24 +401,48 @@ func (a *App) deleteHeader(c *ui.Context, dt *deleteTarget) {
 func (a *App) deleteBody(c *ui.Context, dt *deleteTarget) {
 	ui.Column(c).Padding(16, 18).Gap(12).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, dt.name).FontSize(13).FontWeight(600).
+			ui.Text(c, dt.label()).FontSize(13).FontWeight(600).
 				Font("Cascadia Code").TextColor(colText).NoWrap()
 			// The folder the entry sits in, which is what "删除" cannot show
 			// on its own.
 			ui.Text(c, "位于 "+shortenMiddle(dt.dir, 58)).FontSize(9.5).
 				Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 		})
+		if dt.count() > 1 {
+			a.deleteEntryList(c, dt)
+		}
 
 		switch {
 		case a.delRunning:
 			a.deleteProgressLine(c)
 		case a.delErr != "":
 			a.deleteErrorBox(c)
-		case dt.isDir:
+		case dt.hasDir():
 			// A file just goes; a folder takes its contents with it, which is
 			// the part the prompt has to say out loud.
 			a.deleteWarning(c)
 		}
+	})
+}
+
+func (a *App) deleteEntryList(c *ui.Context, dt *deleteTarget) {
+	ui.Box(c).FillWidth().MaxHeight(132).Padding(8, 10).Radius(7).
+		Background(colPanel2.Alpha(0.5)).Border(1, colLine).Children(func() {
+		ui.Scroll(c).MaxHeight(116).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				for _, entry := range dt.entries {
+					icon, color := iconFile, colMuted
+					if entry.isDir {
+						icon, color = iconFolder, colCyan
+					}
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						iconEl(c, icon, 11, color)
+						ui.Text(c, shortenMiddle(entry.name, 64)).FontSize(9.5).
+							Font("Cascadia Code").TextColor(colText2).NoWrap()
+					})
+				}
+			})
+		})
 	})
 }
 
