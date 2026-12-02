@@ -37,7 +37,6 @@ func (a *App) dockShellExpanded(c *ui.Context, t *ui.Theme) {
 
 func (a *App) dockHead(c *ui.Context, t *ui.Theme) {
 	ts := a.activeTerminal()
-	transferCount := len(a.transferTasks)
 	tunnelCount := 0
 	if ts != nil {
 		tunnelCount = len(a.forwards[ts.ID])
@@ -52,7 +51,6 @@ func (a *App) dockHead(c *ui.Context, t *ui.Theme) {
 			count int
 		}{
 			{dockFiles, "文件", iconFolder, -1},
-			{dockTransfers, "传输", iconUpload, transferCount},
 			{dockTunnels, "隧道", iconLink, tunnelCount},
 			{dockCommands, "命令", iconCommand, -1},
 		}
@@ -130,8 +128,6 @@ func (a *App) dockHead(c *ui.Context, t *ui.Theme) {
 
 func (a *App) dockPanel(c *ui.Context, t *ui.Theme) {
 	switch dockTab(a.bottomFileTab) {
-	case dockTransfers:
-		a.dockTransfersPanel(c, t)
 	case dockTunnels:
 		a.dockTunnelsPanel(c, t)
 	case dockCommands:
@@ -200,6 +196,10 @@ func (a *App) setDockTab(tab dockTab) {
 		a.status = "本地终端不显示底部面板"
 		return
 	}
+	if tab == dockTransfers {
+		a.openTransferPopup()
+		return
+	}
 	if a.bottomFileTab < 0 || a.bottomFileTab > int(dockCommands) {
 		a.bottomFileTab = int(dockFiles)
 	}
@@ -240,168 +240,282 @@ func (a *App) toggleDock() {
 	}
 }
 
-func (a *App) dockTransfersPanel(c *ui.Context, t *ui.Theme) {
-	ui.Scroll(c).Grow(1).Padding(10).Children(func() {
-		ui.Column(c).Gap(9).Children(func() {
-			if len(a.transferTasks) == 0 && len(a.transferLog) == 0 {
-				ui.Column(c).FillWidth().Padding(20, 12).Center().Gap(6).Children(func() {
-					iconEl(c, iconSync, 22, colMuted2)
-					ui.Text(c, "暂无传输任务").FontSize(11).TextColor(colMuted)
-					ui.Text(c, "在文件面板里上传、下载或发送到其他服务器，任务会进入队列").
-						FontSize(9.5).TextColor(colMuted2)
-				})
-				return
-			}
+// transferPopover is the title bar's transfer queue: a floating panel that
+// opens while uploads run, keeps each server's jobs together, and closes
+// itself when the last automatic job finishes.
+func (a *App) transferPopover(c *ui.Context, t *ui.Theme) {
+	anchor := c.Resolve(a.transferAnchor)
+	if !anchor.Valid() {
+		a.transferOpen = false
+		a.transferAuto = false
+		return
+	}
 
-			active, queued, _, _ := a.transferQueueStats()
-			waiting := 0
-			for _, task := range a.transferTasks {
-				if task.status == transferPaused || task.status == transferFailed {
-					waiting++
+	active, queued, _, _ := a.transferQueueStats()
+	waiting := a.transferWaitingCount()
+	pop := ui.PopoverBase(c, anchor, &a.transferOpen, func(panel ui.Element) {
+		panel.Width(430).MaxHeight(580).Padding(0).Background(colPanel).
+			Border(1, colLine2).Radius(12).
+			Shadow(0, 20, 50, 0, ui.Hex("#000000").Alpha(0.42)).
+			AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).
+			MarginY(6)
+
+		ui.Column(c).FillWidth().Children(func() {
+			ui.Row(c).Height(44).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
+				iconEl(c, iconUpload, 14, colCyan)
+				ui.Text(c, "传输队列").FontSize(11.5).FontWeight(650).TextColor(colText).NoWrap()
+				summary := fmt.Sprintf("%d 个任务", len(a.transferTasks))
+				if active > 0 || queued > 0 {
+					summary = fmt.Sprintf("%d 运行 · %d 等待", active, queued)
 				}
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "传输队列").FontSize(10).FontWeight(600).TextColor(colMuted)
-				miniTag(c, fmt.Sprintf("%d 运行 · %d 等待", active, queued), condColor(active > 0, colCyan, colMuted2))
+				ui.Text(c, summary).FontSize(8.5).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 				if waiting > 0 {
 					miniTag(c, fmt.Sprintf("%d 待继续", waiting), colAmber)
 				}
 				ui.Text(c, "").Grow(1)
+
+				close := ui.ButtonBase(c.Key("transfer-popup-close")).Size(22, 22).Radius(6).
+					Center().Tooltip("关闭传输面板").Label("关闭传输面板")
+				if close.Hovered() {
+					close.Background(t.SurfaceHover)
+				}
+				close.Children(func() { iconEl(c, iconClose, 12, colMuted) })
+				if close.Clicked() {
+					a.transferOpen = false
+					a.transferAuto = false
+				}
 			})
 
-			if len(a.transferTasks) == 0 {
-				ui.Text(c, "当前没有等待或运行中的任务").FontSize(9.5).TextColor(colMuted2)
-			}
-			for _, task := range a.transferTasks {
-				task := task
-				pct := 0
-				if task.total > 0 {
-					pct = int(task.done * 100 / task.total)
+			ui.Scroll(c).MaxHeight(500).Padding(10).Children(func() {
+				a.transferPanelContent(c, t)
+			})
+		})
+	})
+	if pop.Dismissed() {
+		a.transferAuto = false
+	}
+}
+
+type transferGroup struct {
+	server string
+	tasks  []*transferTask
+}
+
+func (a *App) transferGroups() []transferGroup {
+	groups := make([]transferGroup, 0, len(a.transferTasks))
+	index := make(map[string]int, len(a.transferTasks))
+	for _, task := range a.transferTasks {
+		server := strings.TrimSpace(task.server)
+		if server == "" {
+			server = "未知服务器"
+		}
+		i, ok := index[server]
+		if !ok {
+			i = len(groups)
+			index[server] = i
+			groups = append(groups, transferGroup{server: server})
+		}
+		groups[i].tasks = append(groups[i].tasks, task)
+	}
+	return groups
+}
+
+func transferGroupStats(tasks []*transferTask) (active, queued, waiting int, done, total int64) {
+	for _, task := range tasks {
+		switch task.status {
+		case transferRunning:
+			active++
+			done += task.done
+			total += task.total
+		case transferQueued:
+			queued++
+		case transferPaused, transferFailed:
+			waiting++
+		}
+	}
+	return
+}
+
+func (a *App) transferGroupHeader(c *ui.Context, group transferGroup) {
+	active, queued, waiting, done, total := transferGroupStats(group.tasks)
+	pct := 0
+	if total > 0 {
+		pct = int(done * 100 / total)
+	}
+	ui.Row(c).FillWidth().Padding(0, 2).Gap(6).AlignItems(ui.Center).Children(func() {
+		iconEl(c, iconServer, 11, colViolet)
+		ui.Text(c, shortLabel(group.server, 52)).FontSize(8.8).FontWeight(600).
+			TextColor(colText2).NoWrap()
+		ui.Text(c, "").Grow(1)
+		label := fmt.Sprintf("%d 个任务", len(group.tasks))
+		color := colMuted2
+		switch {
+		case active > 0:
+			label = fmt.Sprintf("%d 个进行中 · %d%%", active, pct)
+			color = colCyan
+		case queued > 0:
+			label = fmt.Sprintf("%d 个等待", queued)
+			color = colMuted
+		case waiting > 0:
+			label = fmt.Sprintf("%d 个待继续", waiting)
+			color = colAmber
+		}
+		ui.Text(c, label).FontSize(8.2).Font("Cascadia Code").TextColor(color).NoWrap()
+	})
+}
+
+func (a *App) transferTaskRow(c *ui.Context, t *ui.Theme, task *transferTask) {
+	pct := 0
+	if task.total > 0 {
+		pct = int(task.done * 100 / task.total)
+	}
+	status := transferStatusLabel(task.status)
+	statusColor := colMuted
+	switch task.status {
+	case transferRunning:
+		statusColor = colCyan
+	case transferPaused:
+		statusColor = colAmber
+	case transferFailed:
+		statusColor = colRed
+	}
+
+	ui.Box(c).FillWidth().MarginLeft(14).Padding(9, 10).Radius(7).
+		Background(colPanel2.Alpha(0.55)).Border(1, colLine).Children(func() {
+		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+			iconEl(c, transferIcon(task.kind, task.label), 13, statusColor)
+			ui.Column(c).Grow(1).Gap(4).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, shortLabel(task.label, 30)).FontSize(10).TextColor(colText).NoWrap()
+					ui.Text(c, "").Grow(1)
+					ui.Text(c, fmt.Sprintf("%s · %d%%", status, pct)).FontSize(9).
+						Font("Cascadia Code").TextColor(statusColor)
+				})
+				if task.server != "" {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						iconEl(c, iconServer, 9, colViolet)
+						ui.Text(c, shortLabel(task.server, 48)).FontSize(8).
+							TextColor(colMuted).NoWrap()
+					})
 				}
-				status := transferStatusLabel(task.status)
-				statusColor := colMuted
+				if task.target != "" {
+					ui.Text(c, transferTargetLabel(task.kind, shortLabel(task.target, 60))).FontSize(8.3).
+						Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+				}
+				if task.err != "" {
+					errColor := colRed
+					if task.status == transferPaused {
+						errColor = colAmber
+					}
+					ui.Text(c, shortLabel(task.err, 90)).FontSize(8.2).TextColor(errColor).NoWrap()
+				}
+				ui.Progress(c, float64(pct)/100).FillWidth().Height(3)
+			})
+			ui.Row(c).Gap(4).Children(func() {
 				switch task.status {
 				case transferRunning:
-					statusColor = colCyan
-				case transferPaused:
-					statusColor = colAmber
-				case transferFailed:
-					statusColor = colRed
-				}
-				ui.Box(c).FillWidth().Padding(9, 10).Radius(7).Background(colPanel2.Alpha(0.55)).
-					Border(1, colLine).Children(func() {
-					ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-						iconEl(c, transferIcon(task.kind, task.label), 13, statusColor)
-						ui.Column(c).Grow(1).Gap(4).Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, shortLabel(task.label, 42)).FontSize(10).TextColor(colText).NoWrap()
-								ui.Text(c, "").Grow(1)
-								ui.Text(c, fmt.Sprintf("%s · %d%%", status, pct)).FontSize(9).
-									Font("Cascadia Code").TextColor(statusColor)
-							})
-							if task.server != "" {
-								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-									iconEl(c, iconServer, 10, colViolet)
-									ui.Text(c, shortLabel(task.server, 72)).FontSize(8.3).
-										TextColor(colMuted).NoWrap()
-								})
-							}
-							if task.target != "" {
-								ui.Text(c, transferTargetLabel(task.kind, shortLabel(task.target, 86))).FontSize(8.3).
-									Font("Cascadia Code").TextColor(colMuted2).NoWrap()
-							}
-							if task.err != "" {
-								errColor := colRed
-								if task.status == transferPaused {
-									errColor = colAmber
-								}
-								ui.Text(c, shortLabel(task.err, 90)).FontSize(8.2).TextColor(errColor).NoWrap()
-							}
-							ui.Progress(c, float64(pct)/100).FillWidth().Height(3)
-						})
-						ui.Row(c).Gap(4).Children(func() {
-							switch task.status {
-							case transferRunning:
-								if ghostAction(c, t, fmt.Sprintf("transfer-pause-%d", task.id), "暂停", nil).Clicked() {
-									a.cancelTransfer(task.id)
-								}
-							case transferQueued:
-								if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
-									a.removeTransfer(task.id)
-								}
-							case transferPaused, transferFailed:
-								label := "继续"
-								if task.status == transferFailed {
-									label = "重试"
-								}
-								if ghostAction(c, t, fmt.Sprintf("transfer-resume-%d", task.id), label, iconRefresh).Clicked() {
-									a.resumeTransfer(task.id)
-								}
-								if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
-									a.removeTransfer(task.id)
-								}
-							}
-						})
-					})
-				})
-			}
-
-			if len(a.transferLog) == 0 {
-				return
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "历史记录").FontSize(10).FontWeight(600).TextColor(colMuted)
-				ui.Text(c, "最近 7 天").FontSize(8.5).TextColor(colMuted2)
-				ui.Text(c, "").Grow(1)
-				if quietAction(c, t, "transfer-clear", "清空记录", nil, false).Clicked() {
-					a.clearTransferHistory()
+					if ghostAction(c, t, fmt.Sprintf("transfer-pause-%d", task.id), "暂停", nil).Clicked() {
+						a.cancelTransfer(task.id)
+					}
+				case transferQueued:
+					if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
+						a.removeTransfer(task.id)
+					}
+				case transferPaused, transferFailed:
+					label := "继续"
+					if task.status == transferFailed {
+						label = "重试"
+					}
+					if ghostAction(c, t, fmt.Sprintf("transfer-resume-%d", task.id), label, iconRefresh).Clicked() {
+						a.resumeTransfer(task.id)
+					}
+					if ghostAction(c, t, fmt.Sprintf("transfer-remove-%d", task.id), "移除", nil).Clicked() {
+						a.removeTransfer(task.id)
+					}
 				}
 			})
-			for _, rec := range a.transferLog {
-				rec := rec
-				status := "完成"
-				color := colGreen
-				switch rec.Status {
-				case transferPaused:
-					status = "已暂停"
-					color = colMuted
-				case transferCanceled:
-					status = "已取消"
-					color = colMuted
-				case transferFailed:
-					status = "失败"
-					color = colRed
-				}
-				ui.Row(c).MinHeight(32).Gap(9).AlignItems(ui.Center).Children(func() {
-					iconEl(c, transferIcon(rec.Kind, rec.Label), 12, color)
-					ui.Column(c).Grow(1).Gap(1).Children(func() {
-						ui.Text(c, shortLabel(rec.Label, 44)).FontSize(9.5).TextColor(colMuted).NoWrap()
-						if rec.Server != "" {
-							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-								iconEl(c, iconServer, 9, colViolet)
-								ui.Text(c, shortLabel(rec.Server, 72)).FontSize(8).TextColor(colMuted).NoWrap()
-							})
-						}
-						if rec.Target != "" {
-							ui.Text(c, transferTargetLabel(rec.Kind, shortLabel(rec.Target, 86))).FontSize(8.2).
-								Font("Cascadia Code").TextColor(colMuted2).NoWrap()
-						}
-						if rec.Err != "" {
-							ui.Text(c, shortLabel(rec.Err, 80)).FontSize(8.2).TextColor(colRed).NoWrap()
-						}
-					})
-					if rec.Total > 0 {
-						ui.Text(c, humanSize(rec.Done)+" / "+humanSize(rec.Total)).FontSize(8.5).
-							Font("Cascadia Code").TextColor(colMuted2).NoWrap()
-					}
-					if !rec.CreatedAt.IsZero() {
-						ui.Text(c, rec.CreatedAt.Format("01-02 15:04")).FontSize(8.2).
-							Font("Cascadia Code").TextColor(colMuted2).NoWrap()
-					}
-					ui.Text(c, status).FontSize(8.5).TextColor(color).NoWrap()
-				})
+		})
+	})
+}
+
+func (a *App) transferPanelContent(c *ui.Context, t *ui.Theme) {
+	ui.Column(c).Gap(9).Children(func() {
+		if len(a.transferTasks) == 0 && len(a.transferLog) == 0 {
+			ui.Column(c).FillWidth().Padding(20, 12).Center().Gap(6).Children(func() {
+				iconEl(c, iconSync, 22, colMuted2)
+				ui.Text(c, "暂无传输任务").FontSize(11).TextColor(colMuted)
+				ui.Text(c, "在文件面板里上传、下载或发送到其他服务器，任务会进入队列").
+					FontSize(9.5).TextColor(colMuted2)
+			})
+			return
+		}
+
+		if len(a.transferTasks) == 0 {
+			ui.Text(c, "当前没有等待或运行中的任务").FontSize(9.5).TextColor(colMuted2)
+		}
+		for _, group := range a.transferGroups() {
+			a.transferGroupHeader(c, group)
+			for _, task := range group.tasks {
+				a.transferTaskRow(c, t, task)
+			}
+		}
+
+		if len(a.transferLog) == 0 {
+			return
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "历史记录").FontSize(10).FontWeight(600).TextColor(colMuted)
+			ui.Text(c, "最近 7 天").FontSize(8.5).TextColor(colMuted2)
+			ui.Text(c, "").Grow(1)
+			if quietAction(c, t, "transfer-clear", "清空记录", nil, false).Clicked() {
+				a.clearTransferHistory()
 			}
 		})
+		for _, rec := range a.transferLog {
+			rec := rec
+			status := "完成"
+			color := colGreen
+			switch rec.Status {
+			case transferPaused:
+				status = "已暂停"
+				color = colMuted
+			case transferCanceled:
+				status = "已取消"
+				color = colMuted
+			case transferFailed:
+				status = "失败"
+				color = colRed
+			}
+			ui.Row(c).MinHeight(32).Gap(9).AlignItems(ui.Center).Children(func() {
+				iconEl(c, transferIcon(rec.Kind, rec.Label), 12, color)
+				ui.Column(c).Grow(1).Gap(1).Children(func() {
+					ui.Text(c, shortLabel(rec.Label, 44)).FontSize(9.5).TextColor(colMuted).NoWrap()
+					if rec.Server != "" {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							iconEl(c, iconServer, 9, colViolet)
+							ui.Text(c, shortLabel(rec.Server, 72)).FontSize(8).TextColor(colMuted).NoWrap()
+						})
+					}
+					if rec.Target != "" {
+						ui.Text(c, transferTargetLabel(rec.Kind, shortLabel(rec.Target, 86))).FontSize(8.2).
+							Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+					}
+					if rec.Err != "" {
+						ui.Text(c, shortLabel(rec.Err, 80)).FontSize(8.2).TextColor(colRed).NoWrap()
+					}
+				})
+				if rec.Total > 0 {
+					ui.Text(c, humanSize(rec.Done)+" / "+humanSize(rec.Total)).FontSize(8.5).
+						Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+				}
+				if !rec.CreatedAt.IsZero() {
+					ui.Text(c, rec.CreatedAt.Format("01-02 15:04")).FontSize(8.2).
+						Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+				}
+				ui.Text(c, status).FontSize(8.5).TextColor(color).NoWrap()
+			})
+		}
 	})
 }
 

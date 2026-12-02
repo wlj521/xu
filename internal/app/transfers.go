@@ -375,6 +375,7 @@ func (a *App) finishTransferTask(id int64, err error) {
 			task.onDone()
 		}
 		a.pumpTransfers()
+		a.closeTransferPopupIfAuto()
 		return
 	}
 
@@ -413,6 +414,7 @@ func (a *App) cancelTransfer(id int64) {
 			a.addTransferRecord(task, transferCanceled)
 			a.deleteTransferJob(task)
 			a.pumpTransfers()
+			a.closeTransferPopupIfAuto()
 			return
 		}
 		if task.cancel != nil {
@@ -538,8 +540,46 @@ func (a *App) transferQueueStats() (active, queued int, done, total int64) {
 	return
 }
 
+func (a *App) transferWaitingCount() int {
+	n := 0
+	for _, task := range a.transferTasks {
+		if task.status == transferPaused || task.status == transferFailed {
+			n++
+		}
+	}
+	return n
+}
+
 func (a *App) hasTransfers() bool {
 	return len(a.transferTasks) > 0
+}
+
+func (a *App) openTransferPopup() {
+	a.transferOpen = true
+	a.transferAuto = false
+}
+
+func (a *App) toggleTransferPopup() {
+	if a.transferOpen {
+		a.transferOpen = false
+		a.transferAuto = false
+		return
+	}
+	a.openTransferPopup()
+}
+
+func (a *App) autoOpenTransferPopup() {
+	if !a.transferOpen {
+		a.transferAuto = true
+	}
+	a.transferOpen = true
+}
+
+func (a *App) closeTransferPopupIfAuto() {
+	if a.transferAuto && len(a.transferTasks) == 0 {
+		a.transferOpen = false
+		a.transferAuto = false
+	}
 }
 
 func remotePathExists(client *sftp.Client, target string) bool {

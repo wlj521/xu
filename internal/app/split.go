@@ -306,9 +306,11 @@ func (a *App) terminalSplitView(c *ui.Context, first, second *appTab) {
 
 	var split ui.Element
 	if a.terminalSplit.layout == splitLayoutRows {
-		split = ui.SplitVerticalPercent(c, &a.terminalSplit.ratio, firstPane, secondPane)
+		split = ui.SplitVerticalPercent(c, &a.terminalSplit.ratio, firstPane, secondPane).
+			SplitLimits(ui.SplitLimits{FirstMin: 160, SecondMin: 160})
 	} else {
-		split = ui.SplitPercent(c, &a.terminalSplit.ratio, firstPane, secondPane)
+		split = ui.SplitPercent(c, &a.terminalSplit.ratio, firstPane, secondPane).
+			SplitLimits(ui.SplitLimits{FirstMin: 320, SecondMin: 320})
 	}
 	split = split.Grow(1).FillWidth()
 	split.ObserveInput(func(ev ui.InputEvent) {

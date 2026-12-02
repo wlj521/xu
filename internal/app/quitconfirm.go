@@ -8,7 +8,7 @@ import (
 )
 
 func (a *App) hasOpenTabs() bool {
-	return len(a.tabs) > 0 || len(a.terms) > 0
+	return len(a.tabs) > 0 || len(a.terms) > 0 || len(a.editorSessions) > 0
 }
 
 func (a *App) openQuitConfirm() {
@@ -17,6 +17,8 @@ func (a *App) openQuitConfirm() {
 	}
 	a.quitConfirmOpen = true
 	if a.win != nil {
+		a.win.Show()
+		a.win.Focus()
 		a.win.Update(func() {})
 	}
 }
@@ -51,6 +53,11 @@ func (a *App) confirmQuit() {
 	a.quitConfirmOpen = false
 	a.quitAllowed = true
 	a.quitRequested = true
+	a.editorWindowClosing = true
+	a.discardAllEditors()
+	if a.editorWin != nil {
+		a.editorWin.Close()
+	}
 	if a.win != nil {
 		a.win.Close()
 	}
@@ -63,6 +70,7 @@ func (a *App) cancelQuit() {
 
 func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 	tabs := len(a.tabs)
+	editors := len(a.editorSessions)
 	connections := 0
 	for _, ts := range a.terms {
 		if ts != nil && !ts.local && !ts.exited {
@@ -91,7 +99,16 @@ func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 				})
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, "退出 Xu？").FontSize(14.5).FontWeight(650)
-					ui.Text(c, fmt.Sprintf("还有 %d 个未关闭的标签页", tabs)).
+					detail := ""
+					switch {
+					case tabs > 0 && editors > 0:
+						detail = fmt.Sprintf("还有 %d 个未关闭的标签页和 %d 个编辑文件", tabs, editors)
+					case tabs > 0:
+						detail = fmt.Sprintf("还有 %d 个未关闭的标签页", tabs)
+					case editors > 0:
+						detail = fmt.Sprintf("还有 %d 个编辑文件", editors)
+					}
+					ui.Text(c, detail).
 						FontSize(9.5).TextColor(colAmber).NoWrap()
 				})
 			})

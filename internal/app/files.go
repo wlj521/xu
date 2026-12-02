@@ -90,6 +90,13 @@ func newFileBrowser(termID int64, client *sftp.Client, localDir, remoteHome stri
 	b.remoteState.Selection = &b.remoteSelection
 	b.localState.Label = func(i int) string { return entryAt(b.localEntries, i) }
 	b.remoteState.Label = func(i int) string { return entryAt(b.remoteEntries, i) }
+	// Keep the quiet accent wash on chosen rows even while the terminal has
+	// the keyboard focus; v0.11 otherwise turns an unfocused table's choice
+	// gray.
+	b.localState.SelectionColor = colAccentSoft
+	b.remoteState.SelectionColor = colAccentSoft
+	b.localState.SelectionTextColor = colText
+	b.remoteState.SelectionTextColor = colText
 
 	if err := b.setLocalDir(localDir); err != nil {
 		b.localErr = err.Error()
@@ -185,46 +192,11 @@ func (a *App) ensureFileBrowser(ts *termSession) (*fileBrowser, error) {
 	return b, nil
 }
 
-func (a *App) transferBar(c *ui.Context, t *ui.Theme) {
-	if !a.hasTransfers() {
-		return
-	}
-	active, queued, done, total := a.transferQueueStats()
-	waiting := 0
-	for _, task := range a.transferTasks {
-		if task.status == transferPaused || task.status == transferFailed {
-			waiting++
-		}
-	}
-	pct := 0
-	if total > 0 {
-		pct = int(done * 100 / total)
-	}
-	ui.Row(c).Padding(4, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-		label := fmt.Sprintf("传输队列 · %d 个任务", len(a.transferTasks))
-		if active > 0 {
-			label = fmt.Sprintf("%s · %d%%  %s / %s", label, pct, humanSize(done), humanSize(total))
-		} else if queued > 0 {
-			label = fmt.Sprintf("%s · %d 个等待", label, queued)
-		} else if waiting > 0 {
-			label = fmt.Sprintf("%s · %d 个待继续", label, waiting)
-		}
-		ui.Text(c, label).TextColor(t.TextMuted)
-		ui.Text(c, "").Grow(1)
-		if ui.Button(c, "查看队列").Clicked() {
-			a.setDockTab(dockTransfers)
-		}
-	})
-}
-
 // localPane is the local terminal's file dock. It mirrors the remote dock
 // (breadcrumb bar, directory tree, same table) so the two look the same.
 func (a *App) localPane(c *ui.Context, b *fileBrowser, t *ui.Theme) {
 	ui.Column(c).FillWidth().FillHeight().Children(func() {
 		a.localPathBar(c, t, b)
-		if a.hasTransfers() {
-			a.transferBar(c, t)
-		}
 		if b.localErr != "" {
 			ui.Text(c, shortLabel(b.localErr, 100)).FontSize(9).TextColor(colRed).Padding(2, 12)
 		}

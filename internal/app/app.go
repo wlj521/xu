@@ -49,7 +49,7 @@ type App struct {
 	quickCmdName      string
 	quickCmdCommand   string
 	quickCmdErr       string
-	quickCmdAnchor    ui.Element
+	quickCmdAnchor    ui.Handle
 	quickCmdAnchorSet bool
 
 	monitorCollapsed bool // left-hand server monitor collapsed to its rail
@@ -181,11 +181,13 @@ type App struct {
 	browsers     map[int64]*fileBrowser
 	fileErr      string
 
-	// The file editor is a floating window with one tab per file. Sessions
-	// stay open while the user opens more files from the dock behind it.
-	editorSessions []*editorSession
-	editorIndex    int
-	nextEditorID   int64
+	// The file editor opens in its own window with one tab per file.
+	// Sessions stay open while the user opens more files from the dock.
+	editorSessions      []*editorSession
+	editorIndex         int
+	nextEditorID        int64
+	editorWin           *mygo.Window
+	editorWindowClosing bool
 
 	chmodOpen    bool
 	chmodBrowser *fileBrowser
@@ -305,6 +307,9 @@ type App struct {
 	transferTasks  []*transferTask
 	transferLog    []transferRecord
 	nextTransferID int64
+	transferOpen   bool
+	transferAuto   bool
+	transferAnchor ui.Handle
 
 	// Remote-to-remote copy dialog, opened from a selected entry in the
 	// active remote file panel.
@@ -403,6 +408,20 @@ func (a *App) post(fn func()) {
 	a.win.Update(fn)
 }
 
+func (a *App) postEditor(fn func()) {
+	if a.editorWin == nil {
+		a.post(fn)
+		return
+	}
+	a.editorWin.Update(fn)
+}
+
+func (a *App) refreshEditorWindow() {
+	if a.editorWin != nil {
+		a.editorWin.Invalidate()
+	}
+}
+
 func (a *App) Close() {
 	a.pauseTransfersForShutdown()
 	a.saveWorkspace()
@@ -415,7 +434,11 @@ func (a *App) Close() {
 		a.stopMonitor(id)
 	}
 	a.closeAllForwards()
+	a.editorWindowClosing = true
 	a.discardAllEditors()
+	if a.editorWin != nil {
+		a.editorWin.Close()
+	}
 	for _, b := range a.browsers {
 		b.Close()
 	}
@@ -479,11 +502,11 @@ func (a *App) View(c *ui.Context) {
 			}
 			a.shellMain(c, t)
 		})
-		if len(a.editorSessions) > 0 {
-			a.editorWindow(c, t)
-		}
 		if a.quickCmdOpen && a.quickCmdAnchorSet {
 			a.quickCommandPopover(c, t)
+		}
+		if a.transferOpen {
+			a.transferPopover(c, t)
 		}
 		if a.formOpen {
 			if !a.hostKeyOpen {

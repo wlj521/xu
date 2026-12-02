@@ -185,6 +185,7 @@ func (a *App) setAccent(index int) {
 	a.settings.Accent = index
 	a.updatePalette(a.uiDark())
 	a.applyTermSettings()
+	a.refreshEditorWindow()
 	if a.store != nil {
 		_ = a.store.SetSetting(a.ctx, "ui.accent", strconv.Itoa(index))
 	}
@@ -226,6 +227,7 @@ func (a *App) ApplyThemeSource() {
 		a.systemDark = mygo.Theme.IsDark()
 	}
 	a.win.Invalidate()
+	a.refreshEditorWindow()
 }
 
 // OnSystemAppearanceChanged refreshes the colors when the OS appearance
@@ -236,6 +238,7 @@ func (a *App) OnSystemAppearanceChanged() {
 	}
 	a.post(func() {
 		a.systemDark = mygo.Theme.IsDark()
+		a.refreshEditorWindow()
 	})
 }
 

@@ -285,8 +285,7 @@ func TestTransferPanelShowsQueueAndRetry(t *testing.T) {
 	a.terms = []*termSession{{ID: 1, Title: "root@test"}}
 	a.syncTabs()
 	a.activeTerm = 0
-	a.bottomFiles = true
-	a.bottomFileTab = int(dockTransfers)
+	a.transferOpen = true
 	a.transferTasks = []*transferTask{{
 		id: 1, kind: transferUpload, label: "上传 build", target: "/srv/build",
 		status: transferRunning, done: 4, total: 10, server: "prod · root@prod:22",
@@ -307,6 +306,7 @@ func TestTransferPanelShowsQueueAndRetry(t *testing.T) {
 	for _, want := range []string{
 		"传输队列", "1 运行 · 0 等待", "1 待继续", "上传 build",
 		"prod · root@prod:22", "db · ops@db:2222", "历史记录", "最近 7 天", "重试",
+		"1 个进行中 · 40%", "1 个待继续",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("transfer panel missing %q; texts = %q", want, tt.Texts())
@@ -325,8 +325,7 @@ func TestTransferPanelShowsRemoteSourceAndTarget(t *testing.T) {
 	a.terms = []*termSession{{ID: 1, Title: "root@test"}}
 	a.syncTabs()
 	a.activeTerm = 0
-	a.bottomFiles = true
-	a.bottomFileTab = int(dockTransfers)
+	a.transferOpen = true
 	a.transferTasks = []*transferTask{{
 		id: 1, kind: transferRemote, label: "发送 logs",
 		target: "backup · ops@backup:2222 · /srv/logs",
@@ -338,9 +337,82 @@ func TestTransferPanelShowsRemoteSourceAndTarget(t *testing.T) {
 	for _, want := range []string{
 		"发送 logs", "prod · root@prod:22",
 		"发送到 backup · ops@backup:2222 · /srv/logs",
+		"1 个待继续",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("remote transfer panel missing %q; texts = %q", want, tt.Texts())
 		}
+	}
+}
+
+func TestTransferPopupAutoOpensAndCloses(t *testing.T) {
+	a := New()
+	a.stop()
+	a.transferTasks = []*transferTask{{
+		id: 1, kind: transferUpload, label: "上传 build", status: transferRunning,
+		server: "prod · root@prod:22", done: 4, total: 10,
+	}}
+	a.autoOpenTransferPopup()
+	if !a.transferOpen || !a.transferAuto {
+		t.Fatalf("transfer popup did not auto-open: open=%v auto=%v", a.transferOpen, a.transferAuto)
+	}
+	a.finishTransferTask(1, nil)
+	if a.transferOpen || a.transferAuto {
+		t.Fatalf("transfer popup did not close after the last task: open=%v auto=%v", a.transferOpen, a.transferAuto)
+	}
+}
+
+func TestTransferPopupGroupsJobsByServer(t *testing.T) {
+	a, _, tt := newRemoteDockApp(t)
+	a.transferOpen = true
+	a.transferTasks = []*transferTask{
+		{id: 1, kind: transferUpload, label: "上传 a", status: transferRunning, server: "prod · root@prod:22", done: 1, total: 2},
+		{id: 2, kind: transferUpload, label: "上传 b", status: transferRunning, server: "prod · root@prod:22", done: 1, total: 2},
+		{id: 3, kind: transferUpload, label: "上传 c", status: transferRunning, server: "db · ops@db:2222", done: 1, total: 2},
+	}
+	tt.Frame()
+	for _, want := range []string{
+		"3 运行 · 0 等待", "2 个进行中 · 50%", "1 个进行中 · 50%",
+		"prod · root@prod:22", "db · ops@db:2222",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("grouped transfer popup missing %q; texts = %q", want, tt.Texts())
+		}
+	}
+}
+
+func TestTabStripTransferButtonOpensPopup(t *testing.T) {
+	a, _, tt := newRemoteDockApp(t)
+	tt.Frame()
+	if err := tt.Click("传输队列"); err != nil {
+		t.Fatalf("open transfer popup: %v", err)
+	}
+	if !a.transferOpen {
+		t.Fatal("tab strip transfer button did not open the popup")
+	}
+	tt.Frame()
+	if !tt.HasText("暂无传输任务") {
+		t.Fatalf("transfer popup missing; texts = %q", tt.Texts())
+	}
+	if err := tt.Click("传输队列"); err != nil {
+		t.Fatalf("close transfer popup: %v", err)
+	}
+	if a.transferOpen {
+		t.Fatal("tab strip transfer button did not close the popup")
+	}
+}
+
+func TestTransferButtonFollowsClearScreen(t *testing.T) {
+	_, _, tt := newRemoteDockApp(t)
+	clear, ok := tt.Find("清屏")
+	if !ok {
+		t.Fatalf("clear-screen action missing; texts = %q", tt.Texts())
+	}
+	transfer, ok := tt.Find("传输队列")
+	if !ok {
+		t.Fatalf("transfer action missing; texts = %q", tt.Texts())
+	}
+	if transfer.X <= clear.X {
+		t.Fatalf("transfer button at %.1f is not after clear screen at %.1f", transfer.X, clear.X)
 	}
 }

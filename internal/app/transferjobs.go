@@ -65,6 +65,7 @@ func (a *App) enqueueTransferJob(kind transferKind, label, target string, sessio
 	a.transferTasks = append(a.transferTasks, task)
 	a.persistTransferTask(task)
 	a.fileErr = ""
+	a.autoOpenTransferPopup()
 	a.pumpTransfers()
 	return id
 }
@@ -477,6 +478,7 @@ func (a *App) removeTransfer(id int64) {
 		a.addTransferRecord(task, transferCanceled)
 		a.deleteTransferJob(task)
 		a.pumpTransfers()
+		a.closeTransferPopupIfAuto()
 		return
 	}
 }

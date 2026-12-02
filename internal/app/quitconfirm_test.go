@@ -25,6 +25,24 @@ func TestQuitConfirmationOnlyWithOpenTabs(t *testing.T) {
 	}
 }
 
+func TestQuitConfirmationIncludesOpenEditors(t *testing.T) {
+	a := New()
+	a.stop()
+	a.editorSessions = []*editorSession{{name: "notes.txt"}}
+
+	quit := &mygo.QuitEvent{}
+	a.handleBeforeQuit(quit)
+	if !quit.DefaultPrevented() || !a.quitConfirmOpen {
+		t.Fatalf("quit with editors: prevented=%v modal=%v", quit.DefaultPrevented(), a.quitConfirmOpen)
+	}
+
+	tt := ui.NewTester(a.View, 1280, 800)
+	tt.Frame()
+	if !tt.HasText("1 个编辑文件") {
+		t.Fatalf("quit dialog does not mention the editor; texts = %q", tt.Texts())
+	}
+}
+
 func TestWindowCloseStopsForQuitConfirmation(t *testing.T) {
 	a := New()
 	a.stop()

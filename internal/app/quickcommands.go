@@ -205,18 +205,19 @@ func (a *App) deleteQuickCommand(q store.QuickCommand) {
 
 func (a *App) quickCommandPopover(c *ui.Context, t *ui.Theme) {
 	ts := a.activeTerminal()
-	if ts == nil || !a.quickCmdAnchorSet {
+	anchor := c.Resolve(a.quickCmdAnchor)
+	if ts == nil || !a.quickCmdAnchorSet || !anchor.Valid() {
 		a.quickCmdOpen = false
 		return
 	}
 	server, global := a.quickCommandGroups(ts.profileID)
 	total := len(server) + len(global)
 
-	ui.PopoverBase(c, a.quickCmdAnchor, &a.quickCmdOpen, func(panel ui.Element) {
+	ui.PopoverBase(c, anchor, &a.quickCmdOpen, func(panel ui.Element) {
 		panel.Width(390).MaxHeight(470).Padding(10).Background(colPanel).
 			Border(1, colLine2).Radius(10).
 			Shadow(0, 18, 46, 0, ui.Hex("#000000").Alpha(0.38)).
-			AttachTo(a.quickCmdAnchor, ui.AnchorBottomRight, ui.AnchorTopRight).
+			AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).
 			MarginY(6)
 
 		ui.Column(c).Gap(8).Children(func() {

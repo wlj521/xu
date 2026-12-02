@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -36,9 +37,10 @@ func addTestEditor(t *testing.T, a *App, b *fileBrowser, name, body string) *edi
 }
 
 func TestEditorWindowShowsMultipleFilesAsTabs(t *testing.T) {
-	a, b, tt := newRemoteDockApp(t)
+	a, b, _ := newRemoteDockApp(t)
 	addTestEditor(t, a, b, "notes.txt", "notes\n")
 	addTestEditor(t, a, b, "config.yaml", "port: 22\n")
+	tt := ui.NewTester(a.editorWindowView, 1200, 780)
 	tt.Frame()
 
 	for _, want := range []string{"2 个文件", "编辑文件 notes.txt", "编辑文件 config.yaml"} {
@@ -62,25 +64,20 @@ func TestEditorWindowShowsMultipleFilesAsTabs(t *testing.T) {
 	}
 }
 
-func TestEditorWindowKeepsFileDockInteractive(t *testing.T) {
+func TestEditorSessionsDoNotCoverFileDock(t *testing.T) {
 	a, b, tt := newRemoteDockApp(t)
 	addTestEditor(t, a, b, "config.yaml", "port: 22\n")
 	tt.Frame()
 
-	row, ok := tt.Find("notes.txt")
-	if !ok {
+	if _, ok := tt.Find("config.yaml"); ok {
+		t.Fatalf("the editor must live in its own window; texts = %q", tt.Texts())
+	}
+	if _, ok := tt.Find("notes.txt"); !ok {
 		t.Fatalf("file row missing; texts = %q", tt.Texts())
-	}
-	title, ok := tt.Find("config.yaml")
-	if !ok {
-		t.Fatalf("editor title missing; texts = %q", tt.Texts())
-	}
-	if row.Y <= title.Y {
-		t.Fatalf("file row at %.1f is not below the editor at %.1f", row.Y, title.Y)
 	}
 
 	if err := tt.Click("notes.txt"); err != nil {
-		t.Fatalf("click file behind the editor: %v", err)
+		t.Fatalf("click file with the editor open: %v", err)
 	}
 	tt.Frame()
 	if b.remoteSel != 1 {
@@ -89,9 +86,10 @@ func TestEditorWindowKeepsFileDockInteractive(t *testing.T) {
 }
 
 func TestEditorTabCloseKeepsOtherFilesOpen(t *testing.T) {
-	a, b, tt := newRemoteDockApp(t)
+	a, b, _ := newRemoteDockApp(t)
 	addTestEditor(t, a, b, "notes.txt", "notes\n")
 	addTestEditor(t, a, b, "config.yaml", "port: 22\n")
+	tt := ui.NewTester(a.editorWindowView, 1200, 780)
 	tt.Frame()
 
 	if err := tt.Click("关闭编辑文件 notes.txt"); err != nil {

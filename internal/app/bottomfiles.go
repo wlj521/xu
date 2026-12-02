@@ -28,9 +28,6 @@ func (a *App) bottomFileContent(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 		}
 		a.bottomPathBar(c, t, b)
 
-		if a.hasTransfers() {
-			a.transferBar(c, t)
-		}
 		if b.remoteErr != "" {
 			ui.Text(c, shortLabel(b.remoteErr, 100)).FontSize(9).TextColor(colRed).Padding(2, 12)
 		}

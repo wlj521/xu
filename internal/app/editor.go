@@ -51,6 +51,7 @@ func (a *App) openRemoteEditor(b *fileBrowser, remote string) {
 	if idx := a.findEditor(b.termID, remote); idx >= 0 {
 		a.editorIndex = idx
 		a.fileErr = ""
+		a.showEditorWindow()
 		return
 	}
 
@@ -108,104 +109,122 @@ func (a *App) openRemoteEditor(b *fileBrowser, remote string) {
 		remote:   remote,
 		local:    local,
 		buffer:   buf,
-		state:    &editor.State{Buffer: buf},
+		state:    &editor.State{Buffer: buf, Indent: editor.IndentDetect},
 		baseSize: st.Size(),
 		baseMod:  st.ModTime(),
 	})
 	a.editorIndex = len(a.editorSessions) - 1
 	a.fileErr = ""
 	a.status = "已打开 " + name
+	a.showEditorWindow()
 }
 
-// editorWindowRect keeps the floating editor over the terminal pane and
-// leaves the file dock exposed, so another file can be opened without
-// closing the editor.
-func (a *App) editorWindowRect(c *ui.Context) (left, top, w, h float32) {
-	cw, ch := c.Size()
-	rail := float32(44)
-	if !a.monitorCollapsed {
-		rail = monitorWidth(c)
-	}
-
-	top = 86
-	areaLeft := rail
-	areaW := cw - rail
-	areaH := ch - top - 12
-	if areaW < 360 {
-		areaW = 360
-	}
-	if areaH < 300 {
-		areaH = 300
-	}
-
-	w = areaW - 40
-	if w > 1000 {
-		w = 1000
-	}
-	if w < 420 {
-		w = areaW - 24
-	}
-	if w < 280 {
-		w = 280
-	}
-	left = areaLeft + (areaW-w)/2
-
-	h = areaH
-	if h > 640 {
-		h = 640
-	}
-	if a.bottomFiles {
-		if ts := a.activeTerminal(); ts != nil && !ts.local {
-			dockH := areaH * (1 - a.splitPercent/100)
-			if candidate := areaH - dockH - 14; candidate >= 340 {
-				h = candidate
-			}
-		}
-	}
-	if h > areaH {
-		h = areaH
-	}
-	return left, top, w, h
-}
-
-func (a *App) editorWindow(c *ui.Context, t *ui.Theme) {
-	es := a.activeEditor()
-	if es == nil {
+// ensureEditorWindow creates the editor's own top-level window. It is
+// centered on its first open (mygo centers a window whose X and Y are 0),
+// then StateKey keeps the size and place the user drags it to.
+func (a *App) ensureEditorWindow() {
+	if a.editorWin != nil {
 		return
 	}
-	left, top, w, h := a.editorWindowRect(c)
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:     "Xu 编辑器",
+		Width:     1200,
+		Height:    780,
+		MinWidth:  720,
+		MinHeight: 480,
+		StateKey:  "editor",
+		Hidden:    true,
+		Content:   ui.View(a.editorWindowView),
+	})
+	win.OnClose(a.handleEditorWindowClose)
+	win.OnClosed(func() {
+		a.editorWin = nil
+		a.editorWindowClosing = false
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	})
+	a.editorWin = win
+}
 
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(left).Top(top).Width(w).Height(h).
-			Background(colPanel).Border(1, colLine2).Radius(12).Clip().
-			Shadow(0, 24, 60, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
-			ui.Column(c).Fill().Children(func() {
-				a.editorHeader(c, t, es)
-				if len(a.editorSessions) > 1 {
-					a.editorTabStrip(c, t)
-				}
-				es = a.activeEditor()
-				if es == nil {
-					return
-				}
-				if es.err != "" {
-					ui.Box(c).FillWidth().Padding(8, 12).Margin(0, 14, 10, 14).Radius(7).
-						Background(colRed.Alpha(0.07)).Border(1, colRed.Alpha(0.18)).Children(func() {
-						ui.Text(c, es.err).FontSize(10).TextColor(colRed)
-					})
-				}
+func (a *App) showEditorWindow() {
+	a.ensureEditorWindow()
+	if a.editorWin == nil {
+		return
+	}
+	if a.editorWin.IsMinimized() {
+		a.editorWin.Restore()
+	}
+	a.editorWin.Show()
+	a.editorWin.Focus()
+	a.syncEditorWindowTitle()
+	a.editorWin.Invalidate()
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
 
-				if c.Shortcut(ui.Cmd, ui.KeyS) {
-					a.saveEditor(es)
-				}
+// editorWindowView fills the editor's own window: the header, the file tabs
+// and the code editor. The window's native title bar handles dragging,
+// minimizing and closing.
+func (a *App) editorWindowView(c *ui.Context) {
+	c.SetMenuPresentation(ui.PopoverMenus)
+	t := a.applyTheme(c)
+	a.syncEditorWindowTitle()
 
-				editor.View(c, es.state).Grow(1).FillWidth().AutoFocus()
-			})
+	es := a.activeEditor()
+	if es == nil {
+		ui.Column(c).Fill().Background(colPanel).Center().Children(func() {
+			ui.Text(c, "没有打开的文件").FontSize(11).TextColor(colMuted)
 		})
+		return
+	}
+
+	ui.Column(c).Fill().Background(colPanel).Children(func() {
+		a.editorHeader(c, es)
+		if len(a.editorSessions) > 1 {
+			a.editorTabStrip(c, t)
+		}
+		es = a.activeEditor()
+		if es == nil {
+			return
+		}
+		if es.err != "" {
+			ui.Box(c).FillWidth().Padding(8, 12).Margin(0, 14, 10, 14).Radius(7).
+				Background(colRed.Alpha(0.07)).Border(1, colRed.Alpha(0.18)).Children(func() {
+				ui.Text(c, es.err).FontSize(10).TextColor(colRed)
+			})
+		}
+
+		if c.Shortcut(ui.Cmd, ui.KeyS) {
+			a.saveEditor(es)
+		}
+
+		editor.View(c, es.state).Grow(1).FillWidth().AutoFocus()
 	})
 }
 
-func (a *App) editorHeader(c *ui.Context, t *ui.Theme, es *editorSession) {
+// syncEditorWindowTitle keeps the native title bar in step with the active
+// tab, including the edited mark Windows and Linux show.
+func (a *App) syncEditorWindowTitle() {
+	if a.editorWin == nil {
+		return
+	}
+	title := "Xu 编辑器"
+	dirty := false
+	if es := a.activeEditor(); es != nil {
+		title = "Xu 编辑器 — " + es.name
+		dirty = es.buffer != nil && es.buffer.Modified()
+	}
+	if a.editorWin.Title() != title {
+		a.editorWin.SetTitle(title)
+	}
+	if a.editorWin.IsDocumentEdited() != dirty {
+		a.editorWin.SetDocumentEdited(dirty)
+	}
+}
+
+func (a *App) editorHeader(c *ui.Context, es *editorSession) {
 	ui.Row(c).Height(54).Shrink(0).Padding(0, 15).Gap(10).AlignItems(ui.Center).
 		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(8).Shrink(0).
@@ -232,19 +251,12 @@ func (a *App) editorHeader(c *ui.Context, t *ui.Theme, es *editorSession) {
 			ui.Text(c, fmt.Sprintf("%d 个文件", len(a.editorSessions))).FontSize(9).
 				Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 		}
+		if ending := editorLineEnding(es.buffer); ending != "" {
+			ui.Text(c, ending).FontSize(8.2).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+		}
 
 		if primaryAction(c, "editor-save", "保存", iconSave).Disabled(es.saving).Clicked() {
 			a.saveEditor(es)
-		}
-
-		close := ui.ButtonBase(c.Key("editor-window-close")).Size(28, 28).Radius(7).
-			Center().Tooltip("关闭编辑器").Label("关闭编辑器")
-		if close.Hovered() {
-			close.Background(t.SurfaceHover)
-		}
-		close.Children(func() { iconEl(c, iconClose, 13, colMuted) })
-		if close.Clicked() {
-			a.closeEditorWindow()
 		}
 	})
 }
@@ -288,6 +300,7 @@ func (a *App) editorTabStrip(c *ui.Context, t *ui.Theme) {
 				})
 				if tab.Clicked() && !closed {
 					a.editorIndex = i
+					a.syncEditorWindowTitle()
 				}
 			}
 		})
@@ -302,6 +315,7 @@ func (a *App) saveEditor(es *editorSession) {
 	if st, err := es.browser.client.Stat(es.remote); err == nil {
 		if st.Size() != es.baseSize || !st.ModTime().Equal(es.baseMod) {
 			res, _ := mygo.Dialog.Message(mygo.MessageOptions{
+				Parent:             a.editorWin,
 				Type:               mygo.MessageWarning,
 				Message:            "远端文件已被修改，仍要覆盖？",
 				Buttons:            []string{"取消", "覆盖"},
@@ -332,7 +346,7 @@ func (a *App) saveEditor(es *editorSession) {
 	es.err = ""
 	go func() {
 		err := uploadFile(a.ctx, es.browser.client, es.local, es.remote, nil)
-		a.post(func() {
+		a.postEditor(func() {
 			es.saving = false
 			if err != nil {
 				es.err = "保存失败: " + err.Error()
@@ -340,6 +354,7 @@ func (a *App) saveEditor(es *editorSession) {
 			}
 
 			es.buffer.MarkSaved()
+			a.syncEditorWindowTitle()
 			if st, err := es.browser.client.Stat(es.remote); err == nil {
 				es.baseSize = st.Size()
 				es.baseMod = st.ModTime()
@@ -350,14 +365,14 @@ func (a *App) saveEditor(es *editorSession) {
 	}()
 }
 
-func (a *App) closeEditorWindow() {
+func (a *App) confirmDiscardEditors() bool {
 	if len(a.editorSessions) == 0 {
-		return
+		return true
 	}
 	for _, es := range a.editorSessions {
 		if es.saving {
 			a.status = "正在保存，请稍后"
-			return
+			return false
 		}
 	}
 
@@ -373,16 +388,27 @@ func (a *App) closeEditorWindow() {
 			message = fmt.Sprintf("有 %d 个文件未保存，放弃并关闭编辑器？", dirty)
 		}
 		res, _ := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:             a.editorWin,
 			Type:               mygo.MessageWarning,
 			Message:            message,
 			Buttons:            []string{"取消", "放弃并关闭"},
 			DestructiveButtons: []int{1},
 		})
 		if res.Button != 1 {
-			return
+			return false
 		}
 	}
+	return true
+}
 
+func (a *App) handleEditorWindowClose(e *mygo.CloseEvent) {
+	if a.editorWindowClosing || len(a.editorSessions) == 0 {
+		return
+	}
+	if !a.confirmDiscardEditors() {
+		e.PreventDefault()
+		return
+	}
 	a.discardAllEditors()
 	a.status = ""
 }
@@ -398,6 +424,7 @@ func (a *App) closeEditorTab(i int) {
 	}
 	if es.buffer.Modified() {
 		res, _ := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:             a.editorWin,
 			Type:               mygo.MessageWarning,
 			Message:            es.name + " 有未保存的修改，放弃并关闭？",
 			Buttons:            []string{"取消", "放弃并关闭"},
@@ -419,6 +446,9 @@ func (a *App) dropEditor(i int) {
 	a.editorSessions = append(a.editorSessions[:i], a.editorSessions[i+1:]...)
 	if len(a.editorSessions) == 0 {
 		a.editorIndex = 0
+		if a.editorWin != nil {
+			a.editorWin.Close()
+		}
 		return
 	}
 	switch {
@@ -427,6 +457,8 @@ func (a *App) dropEditor(i int) {
 	case a.editorIndex >= len(a.editorSessions):
 		a.editorIndex = len(a.editorSessions) - 1
 	}
+	a.syncEditorWindowTitle()
+	a.refreshEditorWindow()
 }
 
 func (a *App) discardEditorsForTerm(termID int64) {
@@ -443,4 +475,23 @@ func (a *App) discardAllEditors() {
 	}
 	a.editorSessions = nil
 	a.editorIndex = 0
+}
+
+// editorLineEnding is the short label of the buffer's line ending, as a
+// status bar shows it. Mixed endings win over the majority's ending.
+func editorLineEnding(buf *editor.Buffer) string {
+	if buf == nil {
+		return ""
+	}
+	if buf.MixedLineEndings() {
+		return "Mixed"
+	}
+	switch buf.LineEnding() {
+	case "\r\n":
+		return "CRLF"
+	case "\r":
+		return "CR"
+	default:
+		return "LF"
+	}
 }

@@ -110,6 +110,54 @@ func (a *App) sessionAction(c *ui.Context, t *ui.Theme, key string, icon *ui.SVG
 	return b
 }
 
+// transferSessionAction sits after the terminal's clear-screen action. Its
+// badge counts running, queued and paused jobs; the popover is anchored to
+// this button rather than the title bar.
+func (a *App) transferSessionAction(c *ui.Context, t *ui.Theme) ui.Element {
+	active, queued, _, _ := a.transferQueueStats()
+	waiting := a.transferWaitingCount()
+	total := active + queued + waiting
+
+	b := ui.ButtonBase(c.Key("ts-transfers")).Size(26, 26).Radius(6).Center().
+		Tooltip("传输队列").Label("传输队列").Bind(&a.transferAnchor)
+	if a.transferOpen {
+		b.Background(colAccentSoft)
+		b.Border(1, colAccentLine)
+	} else if b.Hovered() {
+		b.Background(colPanel2)
+	}
+
+	color := colMuted
+	switch {
+	case a.transferOpen, active > 0, queued > 0:
+		color = colCyan
+	case waiting > 0:
+		color = colAmber
+	}
+	b.Children(func() {
+		iconEl(c, iconUpload, 13, color)
+		if total == 0 {
+			return
+		}
+		label := fmt.Sprintf("%d", total)
+		if total > 9 {
+			label = "9+"
+		}
+		bg := colCyan
+		if active == 0 && queued == 0 {
+			bg = colAmber
+		}
+		ui.Box(c).Absolute().Right(0).Top(0).MinWidth(13).Height(13).Padding(0, 3).
+			Radius(6).Background(bg).Center().Children(func() {
+			ui.Text(c, label).FontSize(7).FontWeight(700).TextColor(colPanelDeep).NoWrap()
+		})
+	})
+	if b.Clicked() {
+		a.toggleTransferPopup()
+	}
+	return b
+}
+
 func condColor(cond bool, yes, no ui.Color) ui.Color {
 	if cond {
 		return yes

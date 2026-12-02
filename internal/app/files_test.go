@@ -222,8 +222,7 @@ func TestTransferLogShowsDownloadPath(t *testing.T) {
 	a.terms = []*termSession{{ID: 1, Title: "root@test"}}
 	a.syncTabs()
 	a.activeTerm = 0
-	a.bottomFiles = true
-	a.bottomFileTab = int(dockTransfers)
+	a.transferOpen = true
 	a.transferLog = []transferRecord{{
 		Kind: transferDownload, Label: "下载 consumer.sh", Target: `C:\Downloads\consumer.sh`, Done: 375, Total: 375,
 	}}

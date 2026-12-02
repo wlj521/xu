@@ -886,8 +886,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 				syncAction.Menu(func(m *ui.Menu) { a.syncInputMenu(m) })
 			}
 			quickCmd := a.sessionAction(c, t, "ts-quick-commands", iconCommand,
-				"快捷命令", a.quickCmdOpen, false)
-			a.quickCmdAnchor = quickCmd
+				"快捷命令", a.quickCmdOpen, false).Bind(&a.quickCmdAnchor)
 			a.quickCmdAnchorSet = true
 			if quickCmd.Clicked() {
 				a.toggleQuickCommands()
@@ -905,6 +904,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 				a.quickCmdOpen = false
 				a.clearTerminal(ts)
 			}
+			a.transferSessionAction(c, t)
 		}
 	})
 }

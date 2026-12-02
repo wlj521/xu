@@ -68,6 +68,12 @@ func (a *App) titleChip(c *ui.Context, t *ui.Theme, h float32) {
 
 func (a *App) titleActions(c *ui.Context, t *ui.Theme, h float32) {
 	ui.Row(c).Height(h).Gap(4).AlignItems(ui.Center).Padding(0, 10).Children(func() {
+		if a.editorWin != nil {
+			if iconButton(c, t, "tb-editor", iconFile, "编辑器").Clicked() {
+				a.showEditorWindow()
+			}
+		}
+
 		ui.Row(c).Height(28).Padding(0, 2).Gap(2).Radius(8).AlignItems(ui.Center).
 			Background(colPanel).Border(1, colLine).Children(func() {
 			sun := ui.ButtonBase(c.Key("tb-light")).Width(27).Height(22).Radius(6).Center().Tooltip("浅色主题")
