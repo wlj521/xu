@@ -36,11 +36,20 @@ type fileBrowser struct {
 	localPathPick  bool
 	localPathWait  bool
 	localPathFocus ui.Handle
-	localEntries   []os.FileInfo
-	localSel       int
-	localErr       string
-	localState     ui.ListState
-	localSelection ui.Selection[string]
+	// localAll is the directory as read; localEntries is what the table
+	// shows after the name filter. localSort is the column the table's
+	// header writes as the user clicks it.
+	localAll           []os.FileInfo
+	localEntries       []os.FileInfo
+	localSel           int
+	localErr           string
+	localState         ui.ListState
+	localSelection     ui.Selection[string]
+	localFilter        string
+	localFilterOpen    bool
+	localFilterApplied string
+	localSort          ui.SortOrder
+	localSortApplied   ui.SortOrder
 
 	remoteDir       string
 	remotePathInput string
@@ -51,12 +60,18 @@ type fileBrowser struct {
 	// remoteRootOnly keeps the remote tree's "/" node as a tree-only
 	// selection: the right pane shows an empty "无内容" state instead of
 	// repeating the root listing.
-	remoteRootOnly  bool
-	remoteEntries   []os.FileInfo
-	remoteSel       int
-	remoteErr       string
-	remoteState     ui.ListState
-	remoteSelection ui.Selection[string]
+	remoteRootOnly      bool
+	remoteAll           []os.FileInfo
+	remoteEntries       []os.FileInfo
+	remoteSel           int
+	remoteErr           string
+	remoteState         ui.ListState
+	remoteSelection     ui.Selection[string]
+	remoteFilter        string
+	remoteFilterOpen    bool
+	remoteFilterApplied string
+	remoteSort          ui.SortOrder
+	remoteSortApplied   ui.SortOrder
 	// quickDel keeps one rm per browser in flight, so repeated clicks cannot
 	// post overlapping refreshes or delete a path twice.
 	quickDel bool
@@ -85,6 +100,13 @@ func newFileBrowser(termID int64, client *sftp.Client, localDir, remoteHome stri
 		treeLoaded: map[string]bool{},
 		treeErr:    map[string]string{},
 	}
+
+	b.localSort = ui.SortOrder{Column: "name"}
+	b.remoteSort = ui.SortOrder{Column: "name"}
+	b.localSortApplied = b.localSort
+	b.remoteSortApplied = b.remoteSort
+	b.localState.Sort = &b.localSort
+	b.remoteState.Sort = &b.remoteSort
 
 	b.localState.Selected = &b.localSel
 	b.remoteState.Selected = &b.remoteSel
@@ -203,8 +225,12 @@ func (a *App) ensureFileBrowser(ts *termSession) (*fileBrowser, error) {
 // localPane is the local terminal's file dock. It mirrors the remote dock
 // (breadcrumb bar, directory tree, same table) so the two look the same.
 func (a *App) localPane(c *ui.Context, b *fileBrowser, t *ui.Theme) {
+	b.syncFileViews()
 	ui.Column(c).FillWidth().FillHeight().Children(func() {
 		a.localPathBar(c, t, b)
+		if b.localFilterOpen {
+			a.localFilterBar(c, b)
+		}
 		if b.localErr != "" {
 			ui.Text(c, shortLabel(b.localErr, 100)).FontSize(9).TextColor(colRed).Padding(2, 12)
 		}
@@ -325,10 +351,10 @@ func (a *App) fileBackgroundMenu(m *ui.Menu, b *fileBrowser, remote bool) {
 
 func fileColumns() []ui.TableColumn {
 	return []ui.TableColumn{
-		{Title: "文件名"},
-		{Title: "大小", Width: 88, Align: ui.End},
-		{Title: "类型", Width: 74},
-		{Title: "修改时间", Width: 142},
+		{Title: "文件名", ID: "name", Sortable: true},
+		{Title: "大小", ID: "size", Width: 88, Align: ui.End, Sortable: true},
+		{Title: "类型", ID: "type", Width: 74, Sortable: true},
+		{Title: "修改时间", ID: "time", Width: 142, Sortable: true},
 		{Title: "权限", Width: 110},
 		{Title: "用户/组", Width: 108},
 	}
@@ -338,9 +364,9 @@ func fileColumns() []ui.TableColumn {
 // name / size / modified layout, leaving the path and tree room to breathe.
 func bottomFileColumns() []ui.TableColumn {
 	return []ui.TableColumn{
-		{Title: "名称"},
-		{Title: "大小", Width: 70, Align: ui.End},
-		{Title: "修改时间", Width: 94, Align: ui.End},
+		{Title: "名称", ID: "name", Sortable: true},
+		{Title: "大小", ID: "size", Width: 70, Align: ui.End, Sortable: true},
+		{Title: "修改时间", ID: "time", Width: 94, Align: ui.End, Sortable: true},
 	}
 }
 
@@ -513,7 +539,11 @@ func (b *fileBrowser) setLocalDir(dir string) error {
 	}
 	b.localDir = dir
 	b.localPathInput = dir
-	b.localEntries = entries
+	b.localAll = entries
+	sortFileEntries(b.localAll, b.localSort)
+	b.localSortApplied = b.localSort
+	b.applyLocalFilter()
+	b.localFilterApplied = b.localFilter
 	b.localSel = -1
 	b.localSelection.Clear()
 	b.localErr = ""
@@ -544,6 +574,7 @@ func (a *App) navigateRemote(b *fileBrowser, dir string) {
 		b.remoteRootOnly = true
 		b.remoteDir = "/"
 		b.remotePathInput = "/"
+		b.remoteAll = nil
 		b.remoteEntries = nil
 		b.remoteSel = -1
 		b.remoteSelection.Clear()
@@ -580,6 +611,7 @@ func (b *fileBrowser) loadLocal() {
 
 func (b *fileBrowser) loadRemote() {
 	if b.remoteRootOnly {
+		b.remoteAll = nil
 		b.remoteEntries = nil
 		b.remoteSel = -1
 		b.remoteSelection.Clear()
@@ -591,8 +623,11 @@ func (b *fileBrowser) loadRemote() {
 		b.remoteErr = err.Error()
 		return
 	}
-	sortEntries(entries)
-	b.remoteEntries = entries
+	b.remoteAll = entries
+	sortFileEntries(b.remoteAll, b.remoteSort)
+	b.remoteSortApplied = b.remoteSort
+	b.applyRemoteFilter()
+	b.remoteFilterApplied = b.remoteFilter
 	b.remoteSel = -1
 	b.remoteSelection.Clear()
 	b.remoteErr = ""
@@ -1229,12 +1264,123 @@ func shellQuote(s string) (string, bool) {
 }
 
 func sortEntries(list []os.FileInfo) {
+	sortFileEntries(list, ui.SortOrder{Column: "name"})
+}
+
+// sortFileEntries orders a directory listing for the table: folders first,
+// then by the column the user clicked, descending when clicked twice.
+func sortFileEntries(list []os.FileInfo, order ui.SortOrder) {
+	desc := order.Descending
 	sort.SliceStable(list, func(i, j int) bool {
-		if list[i].IsDir() != list[j].IsDir() {
-			return list[i].IsDir()
+		a, b := list[i], list[j]
+		if a.IsDir() != b.IsDir() {
+			return a.IsDir()
 		}
-		return strings.ToLower(list[i].Name()) < strings.ToLower(list[j].Name())
+		c := compareFileEntries(a, b, order.Column)
+		if c == 0 {
+			c = strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
+		}
+		if desc {
+			return c > 0
+		}
+		return c < 0
 	})
+}
+
+func compareFileEntries(a, b os.FileInfo, col string) int {
+	switch col {
+	case "size":
+		switch {
+		case a.Size() < b.Size():
+			return -1
+		case a.Size() > b.Size():
+			return 1
+		}
+		return 0
+	case "time":
+		switch {
+		case a.ModTime().Before(b.ModTime()):
+			return -1
+		case a.ModTime().After(b.ModTime()):
+			return 1
+		}
+		return 0
+	case "type":
+		return strings.Compare(fileKind(a), fileKind(b))
+	default:
+		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
+	}
+}
+
+func filterFileEntries(list []os.FileInfo, query string) []os.FileInfo {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return list
+	}
+	out := make([]os.FileInfo, 0, len(list))
+	for _, f := range list {
+		if strings.Contains(strings.ToLower(f.Name()), q) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (b *fileBrowser) applyLocalFilter() {
+	base := b.localAll
+	if base == nil {
+		base = b.localEntries
+	}
+	b.localEntries = filterFileEntries(base, b.localFilter)
+}
+
+func (b *fileBrowser) applyRemoteFilter() {
+	base := b.remoteAll
+	if base == nil {
+		base = b.remoteEntries
+	}
+	b.remoteEntries = filterFileEntries(base, b.remoteFilter)
+}
+
+func (b *fileBrowser) localFileTotal() int {
+	if b.localAll != nil {
+		return len(b.localAll)
+	}
+	return len(b.localEntries)
+}
+
+func (b *fileBrowser) remoteFileTotal() int {
+	if b.remoteAll != nil {
+		return len(b.remoteAll)
+	}
+	return len(b.remoteEntries)
+}
+
+// syncFileViews applies a header click's sort and a filter typed into the
+// bar before the tables build, so the rows and counts match the controls.
+func (b *fileBrowser) syncFileViews() {
+	if b.localSort != b.localSortApplied {
+		sortFileEntries(b.localAll, b.localSort)
+		b.localSortApplied = b.localSort
+		b.applyLocalFilter()
+	}
+	if b.remoteSort != b.remoteSortApplied {
+		sortFileEntries(b.remoteAll, b.remoteSort)
+		b.remoteSortApplied = b.remoteSort
+		b.applyRemoteFilter()
+	}
+	if b.localFilter != b.localFilterApplied {
+		b.applyLocalFilter()
+		b.localFilterApplied = b.localFilter
+		b.localSel = -1
+		b.localSelection.Clear()
+	}
+	if b.remoteFilter != b.remoteFilterApplied {
+		b.applyRemoteFilter()
+		b.remoteFilterApplied = b.remoteFilter
+		b.remoteSel = -1
+		b.remoteSelection.Clear()
+	}
 }
 
 func readLocalDir(dir string) ([]os.FileInfo, error) {

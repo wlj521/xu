@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -262,7 +263,7 @@ func (a *App) monitorChart(c *ui.Context, t *ui.Theme, title string, samples []m
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, title).FontSize(12).FontWeight(600)
 			ui.Text(c, fmt.Sprintf(format, latest)).FontSize(18).FontWeight(650).TextColor(color)
-			ui.Text(c, fmt.Sprintf("%d 个样本", len(samples))).FontSize(9.5).TextColor(colMuted2)
+			ui.Text(c, sampleSpanLabel(samples)).FontSize(9.5).TextColor(colMuted2)
 		})
 
 		plotSeries(c, t, samples, yMax, value, color)
@@ -296,17 +297,18 @@ func (a *App) networkChart(c *ui.Context, t *ui.Theme, samples []monitorx.Sample
 			maxRate = math.Max(maxRate, s.RxRate)
 			maxRate = math.Max(maxRate, s.TxRate)
 		}
-		maxRate *= 1.1
+		maxRate = rateCeiling(maxRate * 1.05)
 
 		from, to := samples[0].At, samples[len(samples)-1].At
 		if !to.After(from) {
 			to = from.Add(time.Second)
 		}
 		x := chart.NewTime(from, to)
-		y := chart.NewLinear(0, maxRate).Nice(4)
-		ticks := y.Ticks(4)
+		x.Format = timeAxisFormat(from, to)
+		y := chart.NewLinear(0, maxRate)
+		ticks := rateTicks(maxRate)
 
-		chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(4)}, func(area ui.Element) {
+		chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(4), Label: monitorAxisLabel(c)}, func(area ui.Element) {
 			area.Draw(func(p *ui.Painter, r ui.Rect) {
 				for _, tick := range ticks {
 					p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, colLine)
@@ -344,10 +346,11 @@ func plotSeries(c *ui.Context, t *ui.Theme, samples []monitorx.Sample, yMax floa
 	}
 
 	x := chart.NewTime(from, to)
+	x.Format = timeAxisFormat(from, to)
 	y := chart.NewLinear(0, yMax).Nice(4)
 	ticks := y.Ticks(4)
 
-	chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(4)}, func(area ui.Element) {
+	chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(4), Label: monitorAxisLabel(c)}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
 			for _, tick := range ticks {
 				p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, colLine)
@@ -364,6 +367,68 @@ func plotSeries(c *ui.Context, t *ui.Theme, samples []monitorx.Sample, yMax floa
 			p.StrokePath(chart.Line(r, xs, ys, chart.CurveMonotone), 2, color)
 		})
 	}).Height(170).Gap(6)
+}
+
+// monitorAxisLabel keeps the plot's axes quiet, at the same weight as the
+// card's other secondary text.
+func monitorAxisLabel(c *ui.Context) func(chart.Side, chart.Tick) {
+	return func(_ chart.Side, tick chart.Tick) {
+		ui.Text(c, tick.Label).FontSize(9.2).Font("Cascadia Code").
+			TextColor(colMuted2).NoWrap()
+	}
+}
+
+// sampleSpanLabel names the window a monitor chart covers, which reads
+// better than a count of collected samples.
+func sampleSpanLabel(samples []monitorx.Sample) string {
+	if len(samples) < 2 {
+		return ""
+	}
+	span := samples[len(samples)-1].At.Sub(samples[0].At)
+	if span < time.Minute {
+		return "近 1 分钟"
+	}
+	if mins := int(math.Ceil(span.Minutes())); mins < 60 {
+		return fmt.Sprintf("近 %d 分钟", mins)
+	}
+	return fmt.Sprintf("近 %d 小时", int(math.Ceil(span.Hours())))
+}
+
+// timeAxisFormat keeps every tick the same shape: the default multi-scale
+// formatter mixes ":30" with "11:28" on a one-minute window.
+func timeAxisFormat(from, to time.Time) func(time.Time) string {
+	if to.Sub(from) > 3*time.Minute {
+		return func(ts time.Time) string { return ts.Format("15:04") }
+	}
+	return func(ts time.Time) string { return ts.Format("15:04:05") }
+}
+
+// rateCeiling rounds a rate up to a binary unit, so the network axis reads
+// 64 KiB/s instead of 48.8 KiB/s.
+func rateCeiling(v float64) float64 {
+	c := 1024.0
+	for c < v {
+		c *= 2
+	}
+	return c
+}
+
+func rateTicks(max float64) []chart.Tick {
+	const n = 4
+	ticks := make([]chart.Tick, n+1)
+	for i := range ticks {
+		v := max * float64(i) / n
+		ticks[i] = chart.Tick{At: float32(i) / n, Value: v, Label: rateTickLabel(v)}
+	}
+	return ticks
+}
+
+func rateTickLabel(v float64) string {
+	if v <= 0 {
+		return "0"
+	}
+	s := strings.Replace(humanSize(int64(v)), ".0 ", " ", 1)
+	return s + "/s"
 }
 
 func percent(used, total uint64) float64 {

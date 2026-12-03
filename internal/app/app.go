@@ -222,6 +222,7 @@ type App struct {
 	monitorOpen        bool
 	monitors           map[int64]*monitorState
 	netIface           map[int64]string // chosen network interface per session ("" = all)
+	diskMore           map[int64]bool   // show every mount point instead of the first few
 	overviewOpen       bool
 	overviewPendingTab int64
 
@@ -340,6 +341,7 @@ func New() *App {
 		browsers:             make(map[int64]*fileBrowser),
 		monitors:             make(map[int64]*monitorState),
 		netIface:             make(map[int64]string),
+		diskMore:             make(map[int64]bool),
 		monitorAlertState:    make(map[int64]*monitorSessionAlertState),
 		monitorCPUPick:       "90",
 		monitorMemPick:       "90",
@@ -1194,6 +1196,7 @@ func (a *App) closeTermSession(ts *termSession) {
 	a.stopMonitor(ts.ID)
 	a.stopForwards(ts.ID)
 	delete(a.netIface, ts.ID)
+	delete(a.diskMore, ts.ID)
 	if b := a.browsers[ts.ID]; b != nil {
 		b.Close()
 		delete(a.browsers, ts.ID)

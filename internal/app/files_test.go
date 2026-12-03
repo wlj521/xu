@@ -556,6 +556,7 @@ type fakeInfo struct {
 	dir  bool
 	size int64
 	mode os.FileMode
+	mod  time.Time
 }
 
 func (f fakeInfo) Name() string { return f.name }
@@ -566,7 +567,7 @@ func (f fakeInfo) Mode() os.FileMode {
 	}
 	return f.mode
 }
-func (f fakeInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeInfo) ModTime() time.Time { return f.mod }
 func (f fakeInfo) IsDir() bool        { return f.dir }
 func (f fakeInfo) Sys() any           { return nil }
 
@@ -845,5 +846,59 @@ func TestQuickRemoveLocalFile(t *testing.T) {
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("quick remove left the file behind: %v", err)
+	}
+}
+
+func TestSortFileEntries(t *testing.T) {
+	base := func() []os.FileInfo {
+		return []os.FileInfo{
+			fakeInfo{name: "b.log", size: 300, mod: time.Unix(300, 0)},
+			fakeInfo{name: "adir", dir: true, mod: time.Unix(500, 0)},
+			fakeInfo{name: "a.txt", size: 100, mod: time.Unix(200, 0)},
+			fakeInfo{name: "c.bin", size: 200, mod: time.Unix(100, 0)},
+		}
+	}
+	names := func(list []os.FileInfo) []string {
+		out := make([]string, len(list))
+		for i, f := range list {
+			out[i] = f.Name()
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name  string
+		order ui.SortOrder
+		want  []string
+	}{
+		{"name", ui.SortOrder{Column: "name"}, []string{"adir", "a.txt", "b.log", "c.bin"}},
+		{"name desc", ui.SortOrder{Column: "name", Descending: true}, []string{"adir", "c.bin", "b.log", "a.txt"}},
+		{"size", ui.SortOrder{Column: "size"}, []string{"adir", "a.txt", "c.bin", "b.log"}},
+		{"size desc", ui.SortOrder{Column: "size", Descending: true}, []string{"adir", "b.log", "c.bin", "a.txt"}},
+		{"time", ui.SortOrder{Column: "time"}, []string{"adir", "c.bin", "a.txt", "b.log"}},
+		{"time desc", ui.SortOrder{Column: "time", Descending: true}, []string{"adir", "b.log", "a.txt", "c.bin"}},
+	} {
+		list := base()
+		sortFileEntries(list, tc.order)
+		got := names(list)
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Fatalf("%s: sorted = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestFilterFileEntries(t *testing.T) {
+	list := []os.FileInfo{
+		fakeInfo{name: "Prod-Web.log"},
+		fakeInfo{name: "notes.txt"},
+		fakeInfo{name: "prod.env"},
+	}
+	got := filterFileEntries(list, "PROD")
+	if len(got) != 2 || got[0].Name() != "Prod-Web.log" || got[1].Name() != "prod.env" {
+		t.Fatalf("filtered = %v", got)
+	}
+	if got := filterFileEntries(list, "  "); len(got) != 3 {
+		t.Fatalf("blank filter kept %d entries, want all 3", len(got))
 	}
 }

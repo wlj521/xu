@@ -35,13 +35,27 @@ func (a *App) localPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			})
 		}
 
-		ui.Text(c, fmt.Sprintf("%d 项", len(b.localEntries))).FontSize(9.2).
+		itemCount := fmt.Sprintf("%d 项", len(b.localEntries))
+		if b.localFilter != "" {
+			itemCount = fmt.Sprintf("%d / %d 项", len(b.localEntries), b.localFileTotal())
+		}
+		ui.Text(c, itemCount).FontSize(9.2).
 			Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 
 		ui.Box(c).Width(1).Height(15).Background(colLine).MarginX(5)
 
 		if paneIconButton(c, t, "lf-act-refresh", iconRefresh, "刷新").Clicked() {
 			b.loadLocal()
+		}
+		filter := paneIconButton(c, t, "lf-act-filter", iconSearch, "筛选文件")
+		if b.localFilterOpen || b.localFilter != "" {
+			filter.Background(colPanel2)
+		}
+		if filter.Clicked() {
+			b.localFilterOpen = !b.localFilterOpen
+			if !b.localFilterOpen {
+				b.localFilter = ""
+			}
 		}
 		parent := filepath.Dir(b.localDir)
 		up := paneIconButton(c, t, "lf-act-up", iconArrowUp, "返回上一级")
@@ -97,6 +111,39 @@ func (a *App) localPathCrumb(c *ui.Context, t *ui.Theme, b *fileBrowser, label, 
 			a.navigateLocal(b, target)
 		}
 	}
+}
+
+// localFilterBar is the local pane's counterpart of remoteFilterBar.
+func (a *App) localFilterBar(c *ui.Context, b *fileBrowser) {
+	ui.Row(c).Height(30).Shrink(0).Padding(0, 9).Gap(7).AlignItems(ui.Center).
+		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
+		iconEl(c, iconSearch, 12, colMuted2)
+		input := ui.TextInput(c, &b.localFilter).Grow(1).Height(22).
+			FontSize(9.8).Placeholder("筛选当前目录（名称）").
+			SelectionColor(colCyan.Alpha(0.65))
+		input.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEscape || k.Mods != 0 {
+				return false
+			}
+			b.localFilter = ""
+			b.localFilterOpen = false
+			return true
+		})
+		b.syncFileViews()
+		if b.localFilter != "" {
+			clear := ui.ButtonBase(c.Key("lf-filter-clear")).Height(20).Padding(0, 6).Radius(4).
+				Center().Tooltip("清除筛选").Label("清除筛选")
+			if clear.Hovered() {
+				clear.Background(colPanel2)
+			}
+			clear.Children(func() {
+				ui.Text(c, "清除").FontSize(8.6).TextColor(colMuted2)
+			})
+			if clear.Clicked() {
+				b.localFilter = ""
+			}
+		}
+	})
 }
 
 func (a *App) localPathField(c *ui.Context, b *fileBrowser) {

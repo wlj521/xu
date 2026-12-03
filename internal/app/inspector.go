@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -201,14 +202,14 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 		profileName = p.Name
 	}
 
-	ui.Scroll(c).Grow(1).Padding(9).Scrollbars(false).Children(func() {
+	ui.Scroll(c).Grow(1).Padding(9).Children(func() {
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-				// Both bars take the accent setting, softened toward the card
-				// so the filled part reads as a tint rather than a block.
+				// CPU takes the accent; memory keeps the violet of the monitor
+				// page, so the two tiles read apart at a glance.
 				a.inspectorStatCard(c, "CPU 使用率", latest.CPU, colCyan,
 					fmt.Sprintf("%d 核", max(1, latest.CPUs)))
-				a.inspectorStatCard(c, "内存", percent(latest.MemUsed, latest.MemTotal), colCyan,
+				a.inspectorStatCard(c, "内存", percent(latest.MemUsed, latest.MemTotal), colViolet,
 					fmt.Sprintf("%s / %s", humanSize(int64(latest.MemUsed)), humanSize(int64(latest.MemTotal))))
 			})
 
@@ -224,12 +225,12 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 				rx, tx := netRates(latest, iface)
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").FontSize(10).FontWeight(600).
-						Font("Cascadia Code").TextColor(colGreen)
+						Font("Cascadia Code").TextColor(colGreen).NoWrap()
 					ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").FontSize(10).FontWeight(600).
-						Font("Cascadia Code").TextColor(colBlue)
+						Font("Cascadia Code").TextColor(colBlue).NoWrap()
 					ui.Text(c, "").Grow(1)
 				})
-				a.inspectorNetBars(c, t, recent, iface)
+				a.inspectorNetFlow(c, t, recent, iface)
 				ui.Row(c).Children(func() {
 					ui.Text(c, "-60s").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
 					ui.Text(c, "").Grow(1)
@@ -238,15 +239,27 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 			})
 
 			inspectorCard(c, t, func() {
-				meta := "本机"
+				peak := 0.0
+				for _, s := range recent {
+					peak = max(peak, s.LatencyMs)
+				}
+				meta := "SSH RTT · —"
 				if latest.LatencyMs > 0 {
-					meta = fmt.Sprintf("本机 · %.0f ms", latest.LatencyMs)
+					meta = fmt.Sprintf("SSH RTT · %.0f ms", latest.LatencyMs)
+					if peak > latest.LatencyMs+1 {
+						meta += fmt.Sprintf(" · 峰值 %.0f ms", peak)
+					}
 				}
 				inspectorCardHead(c, t, "延迟 · PING", meta, iconActivity)
 				a.inspectorLatency(c, t, recent)
+				ui.Row(c).Children(func() {
+					ui.Text(c, "-60s").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
+					ui.Text(c, "").Grow(1)
+					ui.Text(c, "now").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
+				})
 			})
 
-			inspectorDisks(c, t, latest)
+			a.inspectorDisks(c, t, latest, ts.ID)
 			inspectorProcesses(c, t, latest)
 
 			inspectorCard(c, t, func() {
@@ -257,7 +270,7 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 				inspectorKV(c, t, "负载", fmt.Sprintf("%.2f / %.2f / %.2f", latest.Load1, latest.Load5, latest.Load15))
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
 					iconEl(c, iconShield, 10, colGreen)
-					ui.Text(c, "AES-256-GCM · 主机密钥已核对").FontSize(8.2).
+					ui.Text(c, "SSH 加密连接 · 主机密钥已核对").FontSize(8.2).
 						Font("Cascadia Code").TextColor(colMuted2)
 				})
 			})
@@ -479,7 +492,7 @@ func (a *App) inspectorServer(c *ui.Context, t *ui.Theme) {
 			case 1:
 				inspectorProcesses(c, t, latest)
 			case 2:
-				inspectorDisks(c, t, latest)
+				a.inspectorDisks(c, t, latest, ts.ID)
 			default:
 				inspectorCard(c, t, func() {
 					meta := ""
@@ -534,7 +547,7 @@ func (a *App) inspectorServer(c *ui.Context, t *ui.Theme) {
 					})
 				})
 
-				inspectorDisks(c, t, latest)
+				a.inspectorDisks(c, t, latest, ts.ID)
 			}
 		})
 	})
@@ -771,12 +784,17 @@ func (a *App) inspectorNetHead(c *ui.Context, t *ui.Theme, ts *termSession, ifac
 	})
 }
 
-// inspectorNetBars draws one minute of network traffic as paired bars:
-// download next to upload, one bucket per few seconds, which reads as two
-// separate series at this width far better than overlapping lines.
-func (a *App) inspectorNetBars(c *ui.Context, t *ui.Theme, samples []monitorx.Sample, iface string) {
+// inspectorNetFlow draws one minute of traffic mirrored around a centre
+// line: download above it, upload below, as soft gradient hills. Direction
+// reads from position, and quiet traffic still leaves a visible ribbon
+// where paired bars collapsed into specks.
+func (a *App) inspectorNetFlow(c *ui.Context, t *ui.Theme, samples []monitorx.Sample, iface string) {
 	if len(samples) < 2 {
-		ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
+		// Hold the chart's height while the first samples arrive, so the card
+		// does not grow under the pointer a second after it appears.
+		ui.Box(c).Height(80).FillWidth().Center().Children(func() {
+			ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
+		})
 		return
 	}
 
@@ -785,67 +803,51 @@ func (a *App) inspectorNetBars(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 	for i := range rxVals {
 		maxRate = max(maxRate, rxVals[i], txVals[i])
 	}
-	maxRate *= 1.2
+	maxRate *= 1.15
 
-	n := min(15, len(samples))
-	rx, tx := rateBuckets(rxVals, txVals, n)
+	from, to := samples[0].At, samples[len(samples)-1].At
+	if !to.After(from) {
+		to = from.Add(time.Second)
+	}
+	x := chart.NewTime(from, to)
+	xs := make([]float32, len(samples))
+	rx := make([]float32, len(samples))
+	tx := make([]float32, len(samples))
+	for i, s := range samples {
+		xs[i] = x.At(s.At)
+		rx[i] = float32(rxVals[i] / maxRate)
+		tx[i] = float32(txVals[i] / maxRate)
+	}
+	// The upload area fills between its curve and the centre line, which is
+	// the top of the lower half: a flat 1 is that line's fraction.
+	ceiling := make([]float32, len(xs))
+	for i := range ceiling {
+		ceiling[i] = 1
+	}
 
 	chart.Plot(c, chart.Axes{}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
-			for _, frac := range []float32{0.25, 0.5, 0.75} {
-				yy := r.Y + r.H*frac
-				p.Line(r.X, yy, r.X+r.W, yy, 1, colLine)
-			}
-			slot := r.W / float32(n)
-			pad := slot * 0.16
-			gap := max(float32(1), slot*0.08)
-			barW := (slot - 2*pad - gap) / 2
-			if barW < 1.5 {
-				barW = 1.5
-			}
-			for i := 0; i < n; i++ {
-				x0 := r.X + float32(i)*slot + pad
-				rxH := r.H * (rx[i] / float32(maxRate))
-				txH := r.H * (tx[i] / float32(maxRate))
-				p.Fill(ui.Rect{X: x0, Y: r.Y + r.H - rxH, W: barW, H: rxH}, colGreen, 2)
-				p.Fill(ui.Rect{X: x0 + barW + gap, Y: r.Y + r.H - txH, W: barW, H: txH}, colBlue, 2)
-			}
-		})
-	}).Height(64).Gap(2)
-}
+			mid := r.Y + r.H/2
+			up := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H / 2}
+			down := ui.Rect{X: r.X, Y: mid, W: r.W, H: r.H / 2}
 
-// rateBuckets folds rate series into n buckets and keeps the peak of each,
-// so a burst stays visible instead of averaging away.
-func rateBuckets(rxVals, txVals []float64, n int) ([]float32, []float32) {
-	rx := make([]float32, max(0, n))
-	tx := make([]float32, max(0, n))
-	if n <= 0 || len(rxVals) == 0 {
-		return rx, tx
-	}
-	rxS, txS := rxVals, txVals
-	if len(rxS) > n*2 {
-		rxS = rxS[len(rxS)-n*2:]
-	}
-	if len(txS) > n*2 {
-		txS = txS[len(txS)-n*2:]
-	}
-	for i := 0; i < n; i++ {
-		lo := i * len(rxS) / n
-		hi := (i + 1) * len(rxS) / n
-		if hi <= lo {
-			hi = lo + 1
-		}
-		if hi > len(rxS) {
-			hi = len(rxS)
-		}
-		for j := lo; j < hi; j++ {
-			rx[i] = max(rx[i], float32(rxS[j]))
-			if j < len(txS) {
-				tx[i] = max(tx[i], float32(txS[j]))
-			}
-		}
-	}
-	return rx, tx
+			p.FillPathGradient(chart.Area(up, xs, nil, rx, chart.CurveMonotone), ui.LinearGradient{
+				From: colGreen.Alpha(0.3), To: colGreen.Alpha(0.02), Angle: 180,
+			})
+			p.FillPathGradient(chart.Area(down, xs, tx, ceiling, chart.CurveMonotone), ui.LinearGradient{
+				From: colBlue.Alpha(0.02), To: colBlue.Alpha(0.3), Angle: 180,
+			})
+			p.StrokePath(chart.Line(up, xs, rx, chart.CurveMonotone), 1.5, colGreen)
+			p.StrokePath(chart.Line(down, xs, tx, chart.CurveMonotone), 1.5, colBlue)
+			p.Line(r.X, mid, r.X+r.W, mid, 1, colLine2)
+
+			// The latest reading stays visible as a dot on each side.
+			last := len(xs) - 1
+			lx := r.X + xs[last]*r.W
+			p.Fill(ui.Rect{X: lx - 2, Y: chart.Y(up, rx[last]) - 2, W: 4, H: 4}, colGreen, 2)
+			p.Fill(ui.Rect{X: lx - 2, Y: chart.Y(down, tx[last]) - 2, W: 4, H: 4}, colBlue, 2)
+		})
+	}).Height(80).Gap(2)
 }
 
 // inspectorLatency draws the SSH round trip over the last minute.
@@ -864,7 +866,11 @@ func (a *App) inspectorLatency(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 		seen++
 	}
 	if seen < 2 || len(samples) < 2 {
-		ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
+		// Keep the card the same height as with a chart, for the same reason
+		// as the network card's placeholder.
+		ui.Box(c).Height(32).FillWidth().Center().Children(func() {
+			ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
+		})
 		return
 	}
 
@@ -893,7 +899,7 @@ func (a *App) inspectorLatency(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 			}
 			p.StrokePath(chart.Line(r, xs, ys, chart.CurveMonotone), 1.4, colCyan)
 		})
-	}).Height(40).Gap(2)
+	}).Height(32).Gap(2)
 }
 
 func (a *App) inspectorSpark(c *ui.Context, t *ui.Theme, samples []monitorx.Sample) {
@@ -951,6 +957,33 @@ func (a *App) inspectorSwapCard(c *ui.Context, s monitorx.Sample) {
 	})
 }
 
+type processGroup struct {
+	name  string
+	count int
+	rss   uint64
+	cpu   float64
+}
+
+// groupProcesses merges processes of the same name: several postgres workers
+// read as one row with their combined footprint, instead of repeating a name
+// and hiding how much the service uses in total.
+func groupProcesses(procs []monitorx.Process) []processGroup {
+	index := make(map[string]int, len(procs))
+	groups := make([]processGroup, 0, len(procs))
+	for _, p := range procs {
+		if i, ok := index[p.Name]; ok {
+			groups[i].count++
+			groups[i].rss += p.RSS
+			groups[i].cpu += p.CPU
+			continue
+		}
+		index[p.Name] = len(groups)
+		groups = append(groups, processGroup{name: p.Name, count: 1, rss: p.RSS, cpu: p.CPU})
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].rss > groups[j].rss })
+	return groups
+}
+
 func inspectorProcesses(c *ui.Context, t *ui.Theme, s monitorx.Sample) {
 	inspectorCard(c, t, func() {
 		inspectorCardHead(c, t, "进程", "内存 · CPU", iconCommand)
@@ -958,49 +991,139 @@ func inspectorProcesses(c *ui.Context, t *ui.Theme, s monitorx.Sample) {
 			ui.Text(c, "正在采集进程…").FontSize(10).TextColor(colMuted2)
 			return
 		}
-		maxRSS := s.Processes[0].RSS
+		groups := groupProcesses(s.Processes)
+		maxRSS := groups[0].rss
 		if maxRSS == 0 {
 			maxRSS = 1
 		}
-		for _, p := range s.Processes {
+		for _, p := range groups {
+			cpuColor := colMuted2
+			switch {
+			case p.cpu >= 90:
+				cpuColor = colRed
+			case p.cpu >= 50:
+				cpuColor = colAmber
+			}
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, shortLabel(p.Name, 11)).FontSize(10.5).TextColor(colMuted).
-					Width(62).NoWrap()
-				barFill(c, float64(p.RSS)/float64(maxRSS), colCyan.Alpha(0.75), 3).Grow(1)
-				ui.Text(c, humanSize(int64(p.RSS))).FontSize(9.5).Font("Cascadia Code").
+				ui.Row(c).Width(72).Gap(3).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, shortLabel(p.name, 9)).FontSize(10.5).TextColor(colMuted).NoWrap()
+					if p.count > 1 {
+						ui.Text(c, fmt.Sprintf("×%d", p.count)).FontSize(8.5).TextColor(colMuted2).NoWrap()
+					}
+				})
+				barFill(c, float64(p.rss)/float64(maxRSS), colCyan.Alpha(0.75), 3).Grow(1)
+				ui.Text(c, humanSize(int64(p.rss))).FontSize(9.5).Font("Cascadia Code").
 					TextColor(colMuted2).Width(48).TextAlign(ui.End)
-				ui.Text(c, fmt.Sprintf("%.1f%%", p.CPU)).FontSize(9).Font("Cascadia Code").
-					TextColor(colMuted2).Width(38).TextAlign(ui.End).NoWrap()
+				ui.Text(c, fmt.Sprintf("%.1f%%", p.cpu)).FontSize(9).Font("Cascadia Code").
+					TextColor(cpuColor).Width(38).TextAlign(ui.End).NoWrap()
 			})
 		}
 	})
 }
 
-func inspectorDisks(c *ui.Context, t *ui.Theme, s monitorx.Sample) {
+// mountLabel keeps the end of a long mount path, where the distinguishing
+// part lives: /var/lib/containerd reads as …/containerd, not /var/lib….
+func mountLabel(mount string, max int) string {
+	if len([]rune(mount)) <= max {
+		return mount
+	}
+	trimmed := strings.TrimRight(mount, "/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) == 0 || parts[len(parts)-1] == "" {
+		return shortLabel(mount, max)
+	}
+	// Keep as many trailing segments as fit: …/abc/merged tells two container
+	// layers apart where …/merged alone would not.
+	best := ""
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := "…/" + strings.Join(parts[i:], "/")
+		if len([]rune(candidate)) > max {
+			break
+		}
+		best = candidate
+	}
+	if best != "" {
+		return best
+	}
+	last := []rune(parts[len(parts)-1])
+	if room := max - 2; room >= 5 && len(last) > room {
+		head := (room - 1) / 2
+		back := room - 1 - head
+		return "…/" + string(last[:head]) + "…" + string(last[len(last)-back:])
+	}
+	return shortLabel(mount, max)
+}
+
+// maxDiskRows keeps the card short; the rest wait behind the expander.
+const maxDiskRows = 8
+
+func (a *App) inspectorDisks(c *ui.Context, t *ui.Theme, s monitorx.Sample, termID int64) {
 	inspectorCard(c, t, func() {
 		if len(s.Disks) > 0 {
 			inspectorCardHead(c, t, "磁盘", "已用 / 总量", iconServer)
-			for _, d := range s.Disks {
+			disks := append([]monitorx.Disk(nil), s.Disks...)
+			// Real filesystems lead; tmpfs and container layers stay visible
+			// below, quieter, so the card is fuller without burying the disks
+			// that matter.
+			sort.SliceStable(disks, func(i, j int) bool { return !disks[i].Pseudo && disks[j].Pseudo })
+			shown := disks
+			if !a.diskMore[termID] && len(shown) > maxDiskRows {
+				shown = shown[:maxDiskRows]
+			}
+			for _, d := range shown {
 				color := colCyan
-				switch pct := percent(d.Used, d.Total); {
-				case pct >= 90:
-					color = colRed
-				case pct >= 75:
-					color = colAmber
+				if d.Pseudo {
+					color = colMuted2.Alpha(0.4)
+				} else {
+					switch pct := percent(d.Used, d.Total); {
+					case pct >= 90:
+						color = colRed
+					case pct >= 75:
+						color = colAmber
+					}
 				}
-				diskRow(c, t, shortLabel(d.Mount, 9), d.Used, d.Total, color)
+				tip := d.Mount
+				if d.Source != "" {
+					tip += " · " + d.Source
+				}
+				diskRow(c, t, mountLabel(d.Mount, 12), d.Used, d.Total, color, d.Pseudo).Tooltip(tip)
+			}
+			if len(s.Disks) > maxDiskRows {
+				label := fmt.Sprintf("显示全部 %d 个挂载点", len(s.Disks))
+				icon := iconChevron
+				if a.diskMore[termID] {
+					label = "收起挂载点"
+					icon = iconChevronUp
+				}
+				more := ui.ButtonBase(c.Key(fmt.Sprintf("disks-more-%d", termID))).
+					Height(20).Radius(5).Gap(4).AlignItems(ui.Center)
+				if more.Hovered() {
+					more.Background(colPanel2.Alpha(0.6))
+				}
+				more.Children(func() {
+					iconEl(c, icon, 10, colMuted2)
+					ui.Text(c, label).FontSize(8.6).
+						TextColor(condColor(more.Hovered(), colText2, colMuted2)).NoWrap()
+				})
+				if more.Clicked() {
+					a.diskMore[termID] = !a.diskMore[termID]
+				}
 			}
 			return
 		}
 		inspectorCardHead(c, t, "磁盘", fmt.Sprintf("%.0f%% · %s", percent(s.DiskUsed, s.DiskTotal), humanSize(int64(s.DiskTotal))), iconServer)
-		diskRow(c, t, "/", s.DiskUsed, s.DiskTotal, colCyan)
+		diskRow(c, t, "/", s.DiskUsed, s.DiskTotal, colCyan, false)
 	})
 }
 
-func diskRow(c *ui.Context, t *ui.Theme, label string, used, total uint64, color ui.Color) {
+func diskRow(c *ui.Context, t *ui.Theme, label string, used, total uint64, color ui.Color, dim bool) ui.Element {
 	pct := percent(used, total)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(9.5).Font("Cascadia Code").TextColor(colText).Width(46).NoWrap()
+	labelColor := colText
+	if dim {
+		labelColor = colMuted2
+	}
+	return ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(9).Font("Cascadia Code").TextColor(labelColor).Width(68).NoWrap()
 		barFill(c, pct/100, color, 3).Grow(1)
 		ui.Text(c, fmt.Sprintf("%s / %s", humanSize(int64(used)), humanSize(int64(total)))).
 			FontSize(8.4).Font("Cascadia Code").TextColor(colMuted2).

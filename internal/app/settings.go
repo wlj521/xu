@@ -238,8 +238,8 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 					if section == 2 {
 						a.settingsScheme(c, t)
 					} else {
-						ui.Scroll(c).Grow(1).Scrollbars(false).Children(func() {
-							ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Scroll(c).Grow(1).Children(func() {
+							ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 12, 0).Children(func() {
 								ui.Column(c).FillWidth().Children(func() {
 									switch section {
 									case 1:
@@ -872,6 +872,11 @@ func (a *App) settingsShortcuts(c *ui.Context, t *ui.Theme) {
 						ui.Text(c, pair[1]).FontSize(9.2).Font("Cascadia Code").TextColor(colMuted2)
 					})
 				})
+			}
+			// An odd last row keeps the pair's key on the same right edge as
+			// the rows above, instead of pushing it to the far side.
+			if len(pairs)-i == 1 {
+				ui.Box(c).Grow(1)
 			}
 		})
 	}

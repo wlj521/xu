@@ -17,6 +17,7 @@ func (a *App) bottomFilesPane(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 }
 
 func (a *App) bottomFileContent(c *ui.Context, t *ui.Theme, b *fileBrowser) {
+	b.syncFileViews()
 	pane := ui.Column(c).FillWidth().FillHeight()
 	if paths := pane.DroppedFiles(); len(paths) > 0 {
 		a.uploadDropped(b, paths)
@@ -27,6 +28,9 @@ func (a *App) bottomFileContent(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			a.uploadDropHint(c, b)
 		}
 		a.bottomPathBar(c, t, b)
+		if b.remoteFilterOpen {
+			a.remoteFilterBar(c, b)
+		}
 
 		if b.remoteErr != "" {
 			ui.Text(c, shortLabel(b.remoteErr, 100)).FontSize(9).TextColor(colRed).Padding(2, 12)
@@ -164,6 +168,9 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 		if b.remoteRootOnly {
 			itemCount = "根目录"
 		}
+		if b.remoteFilter != "" {
+			itemCount = fmt.Sprintf("%d / %d 项", len(b.remoteEntries), b.remoteFileTotal())
+		}
 		if selected := b.remoteSelection.Len(); selected > 0 {
 			itemCount = fmt.Sprintf("已选 %d / %d 项", selected, len(b.remoteEntries))
 		}
@@ -174,6 +181,16 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 
 		if paneIconButton(c, t, "bf-act-refresh", iconRefresh, "刷新").Clicked() {
 			b.loadRemote()
+		}
+		filter := paneIconButton(c, t, "bf-act-filter", iconSearch, "筛选文件")
+		if b.remoteFilterOpen || b.remoteFilter != "" {
+			filter.Background(colPanel2)
+		}
+		if filter.Clicked() {
+			b.remoteFilterOpen = !b.remoteFilterOpen
+			if !b.remoteFilterOpen {
+				b.remoteFilter = ""
+			}
 		}
 		up := paneIconButton(c, t, "bf-act-up", iconArrowUp, "返回上一级")
 		up.Disabled(b.remoteDir == "/")
@@ -214,6 +231,42 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 				a.downloadSelected(b)
 			}
 		})
+	})
+}
+
+// remoteFilterBar narrows the table to names containing the query, without
+// losing the full listing behind it.
+func (a *App) remoteFilterBar(c *ui.Context, b *fileBrowser) {
+	ui.Row(c).Height(30).Shrink(0).Padding(0, 9).Gap(7).AlignItems(ui.Center).
+		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
+		iconEl(c, iconSearch, 12, colMuted2)
+		input := ui.TextInput(c, &b.remoteFilter).Grow(1).Height(22).
+			FontSize(9.8).Placeholder("筛选当前目录（名称）").
+			SelectionColor(colCyan.Alpha(0.65))
+		input.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEscape || k.Mods != 0 {
+				return false
+			}
+			b.remoteFilter = ""
+			b.remoteFilterOpen = false
+			return true
+		})
+		// The input has taken this frame's typing: apply it now so the table
+		// that follows shows the new matches.
+		b.syncFileViews()
+		if b.remoteFilter != "" {
+			clear := ui.ButtonBase(c.Key("bf-filter-clear")).Height(20).Padding(0, 6).Radius(4).
+				Center().Tooltip("清除筛选").Label("清除筛选")
+			if clear.Hovered() {
+				clear.Background(colPanel2)
+			}
+			clear.Children(func() {
+				ui.Text(c, "清除").FontSize(8.6).TextColor(colMuted2)
+			})
+			if clear.Clicked() {
+				b.remoteFilter = ""
+			}
+		}
 	})
 }
 

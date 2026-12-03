@@ -18,6 +18,10 @@ var firstBlock = []string{
 	"@@DF /dev/sda1 10000 5000 5000 50% /",
 	"@@DFS /dev/sda1 10000 5000 5000 50% /",
 	"@@DFS /dev/sda2 2000 500 1500 25% /boot",
+	"@@DFS tmpfs 8000 100 7900 2% /run",
+	"@@DFS overlay 10000 5000 5000 50% /var/lib/docker/overlay2/abc/merged",
+	"@@DFS /dev/sda1 10000 5000 5000 50% /var/lib/docker",
+	"@@DFS /dev/sdb1 5000 100 4900 3% /data",
 	"eth0: 1000 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0",
 	"@@LOAD 0.10 0.20 0.30 1/100 123",
 	"@@NPROC 4",
@@ -75,8 +79,12 @@ func TestParseLinuxSample(t *testing.T) {
 		s1.Processes[0].RSS != 1843200*1024 || math.Abs(s1.Processes[0].CPU-11.3) > 0.01 {
 		t.Errorf("processes = %+v", s1.Processes)
 	}
-	if len(s1.Disks) != 2 || s1.Disks[0].Mount != "/" || s1.Disks[0].Total != 10000*1024 ||
-		s1.Disks[1].Mount != "/boot" || s1.Disks[1].Used != 500*1024 {
+	if len(s1.Disks) != 6 || s1.Disks[0].Mount != "/" || s1.Disks[0].Total != 10000*1024 ||
+		s1.Disks[1].Mount != "/boot" || s1.Disks[1].Used != 500*1024 ||
+		!s1.Disks[2].Pseudo || s1.Disks[2].Source != "tmpfs" ||
+		!s1.Disks[3].Pseudo || s1.Disks[3].Source != "overlay" ||
+		s1.Disks[4].Pseudo || s1.Disks[4].Mount != "/var/lib/docker" ||
+		s1.Disks[5].Mount != "/data" || s1.Disks[5].Used != 100*1024 {
 		t.Errorf("disks = %+v", s1.Disks)
 	}
 

@@ -25,9 +25,11 @@ type Process struct {
 
 // Disk is one mounted filesystem.
 type Disk struct {
-	Mount string
-	Used  uint64
-	Total uint64
+	Mount  string
+	Used   uint64
+	Total  uint64
+	Source string // df's filesystem column: /dev/vda1, tmpfs, overlay…
+	Pseudo bool   // holds no user data, e.g. tmpfs or a container layer
 }
 
 // Interface is one network interface's counters and the rates derived from
@@ -99,11 +101,11 @@ while :; do
   head -n 1 /proc/stat 2>/dev/null
   grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached|SwapTotal|SwapFree):' /proc/meminfo 2>/dev/null
   echo "@@DF $(df -P -k / 2>/dev/null | tail -n 1)"
-  df -P -k 2>/dev/null | tail -n +2 | grep -v '^none[[:space:]]' | head -n 8 | sed 's/^/@@DFS /'
+  df -P -k 2>/dev/null | tail -n +2 | grep -v '^none[[:space:]]' | head -n 24 | sed 's/^/@@DFS /'
   cat /proc/net/dev 2>/dev/null
   echo "@@LOAD $(cat /proc/loadavg 2>/dev/null)"
   echo "@@NPROC $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
-  echo "@@OS $(. /etc/os-release 2>/dev/null; printf '%%s' \"$PRETTY_NAME\")"
+  echo "@@OS $(. /etc/os-release 2>/dev/null; printf '%%s' "$PRETTY_NAME")"
   echo "@@KERNEL $(uname -sr 2>/dev/null)"
   echo "@@ARCH $(uname -m 2>/dev/null)"
   echo "@@UPTIME $(cut -d. -f1 /proc/uptime 2>/dev/null)"
@@ -217,6 +219,22 @@ type raw struct {
 	ifaceTx  map[string]uint64
 }
 
+// pseudoFilesystems hold no user data; a sidebar row for one only pushes the
+// real disks down. Overlay and squashfs are container/snap layers, whose
+// capacity repeats the disk underneath.
+var pseudoFilesystems = map[string]bool{
+	"tmpfs": true, "devtmpfs": true, "devpts": true, "none": true,
+	"udev": true, "overlay": true, "squashfs": true, "ramfs": true,
+	"proc": true, "sysfs": true, "cgroup": true, "cgroup2": true,
+	"nsfs": true, "efivarfs": true, "autofs": true, "mqueue": true,
+	"hugetlbfs": true, "debugfs": true, "tracefs": true,
+	"securityfs": true, "pstore": true, "bpf": true, "fusectl": true,
+}
+
+func pseudoFilesystem(fs string) bool {
+	return pseudoFilesystems[fs] || strings.HasPrefix(fs, "fuse.")
+}
+
 func parse(lines []string, prev *raw, at time.Time) (Sample, raw, error) {
 	var s Sample
 	s.At = at
@@ -283,9 +301,11 @@ func parse(lines []string, prev *raw, at time.Time) (Sample, raw, error) {
 				used, err2 := strconv.ParseUint(fields[2], 10, 64)
 				if err1 == nil && err2 == nil && total > 0 {
 					s.Disks = append(s.Disks, Disk{
-						Mount: fields[5],
-						Used:  used * 1024,
-						Total: total * 1024,
+						Mount:  strings.Join(fields[5:], " "),
+						Used:   used * 1024,
+						Total:  total * 1024,
+						Source: fields[0],
+						Pseudo: pseudoFilesystem(fields[0]),
 					})
 				}
 			}
