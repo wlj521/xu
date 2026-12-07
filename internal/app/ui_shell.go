@@ -3,10 +3,7 @@ package app
 import (
 	"fmt"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-
-	"xu/internal/monitorx"
 )
 
 func (a *App) openConnectForm() {
@@ -72,9 +69,15 @@ func (a *App) shellMain(c *ui.Context, t *ui.Theme) {
 			if !local && a.bottomFiles {
 				// The divider between the terminal and the file dock can be
 				// dragged up and down; double-click resets it to 64%.
-				ui.SplitVerticalPercent(c, &a.splitPercent, termPane, func() {
+				split := ui.SplitVerticalPercent(c, &a.splitPercent, termPane, func() {
 					a.dockShellExpanded(c, t)
 				}).Grow(1).SplitReset(64)
+				// A stacked terminal split needs 160+160 inside the pane; keep
+				// the dock divider from squeezing it below that and clipping
+				// the lower pane.
+				if a.splitReady() && a.terminalSplit != nil && a.terminalSplit.layout == splitLayoutRows {
+					split.SplitLimits(ui.SplitLimits{FirstMin: 330, SecondMin: 120})
+				}
 			} else {
 				termPane()
 				if !local {
@@ -177,89 +180,6 @@ func (a *App) clearTerminal(ts *termSession) {
 		return
 	}
 	ts.Term.ClearScreen()
-}
-
-func (a *App) shellStatusBar(c *ui.Context, t *ui.Theme) {
-	ts := a.activeTerminal()
-
-	dot := colMuted2
-	label := "未连接"
-	switch {
-	case a.quickTabActive():
-		label = "快速连接 · 选择服务器打开新会话"
-		dot = colCyan
-	case ts != nil:
-		dot = colGreen
-		if ts.exited {
-			dot = colRed
-		}
-		if ts.local {
-			label = "本地终端 · " + shortLabel(ts.Title, 28)
-		} else {
-			label = "已连接 · " + ts.profile.Username + "@" + ts.profile.Host
-		}
-	case len(a.terms) == 0:
-		label = "未连接"
-	}
-
-	var s *monitorx.Sample
-	if ts != nil && !ts.local {
-		if ms := a.monitors[ts.ID]; ms != nil && len(ms.samples) > 0 {
-			latest := ms.samples[len(ms.samples)-1]
-			s = &latest
-		}
-	}
-
-	ui.Row(c).Height(27).Shrink(0).Padding(0, 12).Gap(9).AlignItems(ui.Center).
-		Background(colPanelTop).BorderWidth(1, 0, 0, 0).BorderColor(colLine).Children(func() {
-		statusDot(c, dot, 5)
-		ui.Text(c, shortLabel(label, 42)).FontSize(8.8).TextColor(colMuted).NoWrap()
-		if ts != nil && !a.quickTabActive() {
-			path := terminalDir(ts)
-			if b := a.browsers[ts.ID]; b != nil {
-				if ts.local {
-					path = b.localDir
-				} else if b.remoteDir != "" {
-					path = b.remoteDir
-				}
-			}
-			a.statusSep(c)
-			ui.Text(c, shortLabel(path, 30)).FontSize(8.4).Font("Cascadia Code").
-				TextColor(colMuted2).NoWrap()
-		}
-		a.statusSep(c)
-
-		if ts != nil && !ts.local {
-			if s != nil {
-				ui.Text(c, "CPU").FontSize(8.8).TextColor(colMuted2)
-				ui.Text(c, fmt.Sprintf("%.0f%%", s.CPU)).FontSize(8.2).Font("Cascadia Code").TextColor(colMuted)
-				ui.Text(c, "内存").FontSize(8.8).TextColor(colMuted2)
-				ui.Text(c, fmt.Sprintf("%s / %s", humanSize(int64(s.MemUsed)), humanSize(int64(s.MemTotal)))).
-					FontSize(8.2).Font("Cascadia Code").TextColor(colMuted)
-				ui.Text(c, "↓ "+humanSize(int64(s.RxRate))+"/s").FontSize(8.2).Font("Cascadia Code").TextColor(colGreen)
-				ui.Text(c, "↑ "+humanSize(int64(s.TxRate))+"/s").FontSize(8.2).Font("Cascadia Code").TextColor(colCyan)
-			} else {
-				ui.Text(c, "CPU —    内存 —    ↓ —    ↑ —").FontSize(8.8).TextColor(colMuted2)
-			}
-		}
-
-		if a.status != "" {
-			a.statusSep(c)
-			ui.Text(c, shortLabel(a.status, 70)).FontSize(8.8).TextColor(colMuted2).NoWrap()
-		}
-
-		ui.Text(c, "").Grow(1)
-		ui.Text(c, fmt.Sprintf("%d 个标签页", len(a.tabs))).FontSize(8.2).
-			Font("Cascadia Code").TextColor(colMuted2)
-		a.statusSep(c)
-		ui.Text(c, "UTF-8").FontSize(8.2).Font("Cascadia Code").TextColor(colMuted2)
-		a.statusSep(c)
-		ui.Text(c, "Xu "+mygo.App.Version()).FontSize(8.2).Font("Cascadia Code").TextColor(colMuted2)
-	})
-}
-
-func (a *App) statusSep(c *ui.Context) {
-	ui.Box(c).Width(1).Height(11).Background(colLine)
 }
 
 func (a *App) shellSection(c *ui.Context, t *ui.Theme, label string) {
@@ -682,7 +602,11 @@ func (a *App) connectModal(c *ui.Context, t *ui.Theme) {
 				}
 				ui.Text(c, "").Grow(1)
 				if ghostAction(c, t, "connect-cancel", "取消", nil).Clicked() {
-					a.formOpen = false
+					if a.connecting {
+						a.cancelConnect()
+					} else {
+						a.formOpen = false
+					}
 				}
 				if ghostAction(c, t, "connect-save", "保存", iconSave).Disabled(a.connecting).Clicked() {
 					a.saveProfileForm()

@@ -4,13 +4,21 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/egoist/mygo/ui"
 )
 
-const systemFontChoice = "系统默认（等宽）"
+const (
+	systemFontChoice   = "系统默认（等宽）"
+	systemUIFontChoice = "系统默认"
+)
 
 var (
 	fontsOnce    sync.Once
 	fontFamilies []string
+
+	uiFontsOnce           sync.Once
+	interfaceFontFamilies []string
 )
 
 // terminalFontChoices returns the system font choice followed by installed
@@ -31,6 +39,76 @@ func terminalFontChoices(current string) []string {
 	choices := make([]string, 0, len(fonts)+1)
 	choices = append(choices, systemFontChoice)
 	return append(choices, fonts...)
+}
+
+// interfaceFontChoices returns every installed family the interface can use,
+// the system choice first. Unlike terminals, the interface takes proportional
+// fonts as well, so the file panel and the rest of the UI can share one font.
+func interfaceFontChoices(current string) []string {
+	uiFontsOnce.Do(func() {
+		interfaceFontFamilies = cleanUIFontFamilies(ui.FontFamilies())
+	})
+
+	fonts := interfaceFontFamilies
+	current = strings.TrimSpace(current)
+	if current != "" && !slices.Contains(fonts, current) {
+		fonts = append(append([]string(nil), fonts...), current)
+		sortFontFamilies(fonts)
+	}
+
+	choices := make([]string, 0, len(fonts)+1)
+	choices = append(choices, systemUIFontChoice)
+	return append(choices, fonts...)
+}
+
+// cleanUIFontFamilies keeps the families drawn text can actually use. The
+// system also lists icon, symbol and math fonts, which would leave the
+// interface unreadable and only make the picker longer.
+func cleanUIFontFamilies(families []ui.FontFamily) []string {
+	seen := make(map[string]struct{}, len(families))
+	fonts := make([]string, 0, len(families))
+	for _, family := range families {
+		name := strings.TrimSpace(family.Name)
+		if name == "" || strings.HasPrefix(name, "@") || !looksUIFriendly(name) {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		fonts = append(fonts, name)
+	}
+	sortFontFamilies(fonts)
+	return fonts
+}
+
+func looksUIFriendly(name string) bool {
+	lower := strings.ToLower(name)
+	for _, hint := range []string{
+		"symbol", "webdings", "wingdings", "marlett", "mdl2", "fluent icons",
+		"emoji", "math", "dingbat", "mt extra", "bookshelf symbol",
+	} {
+		if strings.Contains(lower, hint) {
+			return false
+		}
+	}
+	return true
+}
+
+func uiFontChoiceForFamily(family string) string {
+	family = strings.TrimSpace(family)
+	if family == "" {
+		return systemUIFontChoice
+	}
+	return family
+}
+
+func uiFontFamilyForChoice(choice string) string {
+	if choice == systemUIFontChoice {
+		return ""
+	}
+	return strings.TrimSpace(choice)
 }
 
 func cleanFontFamilies(names []string) []string {

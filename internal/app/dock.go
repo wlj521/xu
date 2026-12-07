@@ -645,14 +645,28 @@ func (a *App) dockTunnelsPanel(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) prepareBatchChoices() {
-	if len(a.batchChoices) > 0 {
-		return
+	// Rebuild against the current profiles each time the command panel opens,
+	// keeping prior checkbox state: deleted connections must not remain in the
+	// confirmation count, and new ones must show up.
+	selected := make(map[int64]bool, len(a.batchChoices))
+	for _, ch := range a.batchChoices {
+		selected[ch.id] = ch.selected
 	}
 	a.batchChoices = make([]batchChoice, 0, len(a.profiles))
 	for _, p := range a.profiles {
-		a.batchChoices = append(a.batchChoices, batchChoice{id: p.ID, name: p.Name, selected: true})
+		sel, ok := selected[p.ID]
+		if !ok {
+			sel = true
+		}
+		a.batchChoices = append(a.batchChoices, batchChoice{id: p.ID, name: p.Name, selected: sel})
 	}
 	a.batchState.Selected = &a.batchSel
+	if a.batchSel >= len(a.batchChoices) {
+		a.batchSel = len(a.batchChoices) - 1
+	}
+	if a.batchSel < 0 && len(a.batchChoices) > 0 {
+		a.batchSel = 0
+	}
 }
 
 func (a *App) dockCommandsPanel(c *ui.Context, t *ui.Theme) {

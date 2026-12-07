@@ -232,13 +232,18 @@ func migrate(ctx context.Context, db *sqlite.DB) error {
 	}
 
 	for ; version < len(migrations); version++ {
+		// Each schema version and its user_version bump commit together, so a
+		// crash cannot leave an ALTER applied without the version that records
+		// it (which would replay the ALTER and fail forever).
+		statements := make([]sqlite.Statement, 0, len(migrations[version])+1)
 		for _, stmt := range migrations[version] {
-			if _, err := db.Execute(ctx, stmt); err != nil {
-				return fmt.Errorf("migration %d: %w", version+1, err)
-			}
+			statements = append(statements, sqlite.Statement{SQL: stmt})
 		}
-		if _, err := db.Execute(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, version+1)); err != nil {
-			return err
+		statements = append(statements, sqlite.Statement{
+			SQL: fmt.Sprintf(`PRAGMA user_version = %d`, version+1),
+		})
+		if _, err := db.Transaction(ctx, statements); err != nil {
+			return fmt.Errorf("migration %d: %w", version+1, err)
 		}
 	}
 	return nil

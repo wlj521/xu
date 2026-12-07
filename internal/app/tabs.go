@@ -72,6 +72,7 @@ func (a *App) openTermTab(term *termSession) {
 		return
 	}
 	a.clearTerminalSplit()
+	a.fileErr = ""
 	a.tabs = append(a.tabs, &appTab{id: a.newTabID(), kind: tabTerminal, term: term})
 	a.activeTab = len(a.tabs) - 1
 	if idx := a.termIndex(term); idx >= 0 {
@@ -115,6 +116,7 @@ func (a *App) activateTabIndex(i int) {
 	if a.terminalSplit != nil && !a.splitContains(tab.id) {
 		a.clearTerminalSplit()
 	}
+	a.fileErr = ""
 	a.activeTab = i
 	a.formOpen = false
 	a.pickerOpen = false
@@ -717,6 +719,14 @@ func (a *App) tabsStripScrollWidth(c *ui.Context, quick bool) float32 {
 	}
 	w, _ := c.Size()
 	fixed := float32(262) // manager, divider, "+", gaps, padding and actions
+	if !quick {
+		// SSH sessions add the sync-input action to the right-hand group;
+		// without reserving it the transfer button is the item that gets
+		// squeezed out when the tabs fill the strip.
+		if ts := a.activeTerminal(); ts != nil && !ts.local {
+			fixed += 30
+		}
+	}
 	if quick {
 		if w-monitorWidth(c) > 620 {
 			fixed += 150 // the quick-connect hint
@@ -862,6 +872,9 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 				ui.Text(c, "点击卡片新开标签页").FontSize(9).
 					Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 			}
+			// The transfer queue stays reachable even when no terminal tab is
+			// in front (a quick-connect page or a restored, idle tab).
+			a.transferSessionAction(c, t)
 			return
 		}
 		if ts != nil {
@@ -904,6 +917,8 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 				a.quickCmdOpen = false
 				a.clearTerminal(ts)
 			}
+			a.transferSessionAction(c, t)
+		} else {
 			a.transferSessionAction(c, t)
 		}
 	})

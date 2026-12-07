@@ -71,6 +71,12 @@ func (a *App) cancelQuit() {
 func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 	tabs := len(a.tabs)
 	editors := len(a.editorSessions)
+	dirtyEditors := 0
+	for _, es := range a.editorSessions {
+		if es != nil && es.buffer != nil && es.buffer.Modified() {
+			dirtyEditors++
+		}
+	}
 	connections := 0
 	for _, ts := range a.terms {
 		if ts != nil && !ts.local && !ts.exited {
@@ -116,6 +122,16 @@ func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 			ui.Column(c).FillWidth().Padding(18, 18).Gap(11).Children(func() {
 				ui.Text(c, fmt.Sprintf("退出会断开全部 SSH 连接（当前 %d 个在线会话），本地终端也会关闭，正在进行的传输会暂停。", connections)).
 					FontSize(10.5).TextColor(colText2).LineHeight(1.55)
+				if dirtyEditors > 0 {
+					ui.Box(c).FillWidth().Padding(9, 10).Radius(6).
+						Background(colRed.Alpha(0.07)).Border(1, colRed.Alpha(0.2)).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
+							iconEl(c, iconAlert, 12, colRed)
+							ui.Text(c, fmt.Sprintf("有 %d 个编辑文件尚未保存，退出后将丢弃这些修改。", dirtyEditors)).
+								FontSize(9.5).TextColor(colRed).LineHeight(1.45)
+						})
+					})
+				}
 				ui.Text(c, restoreText).FontSize(9.5).TextColor(colMuted).
 					LineHeight(1.5)
 				ui.Box(c).FillWidth().Padding(9, 10).Radius(6).

@@ -88,7 +88,6 @@ func (a *App) inspectorMonitorHead(c *ui.Context, t *ui.Theme) {
 			if copyBtn.Clicked() {
 				c.WriteClipboard(host)
 				a.status = "已复制 IP：" + host
-				c.Toast("已复制 IP · " + host)
 			}
 		} else {
 			ui.Text(c, sub).FontSize(9.2).Font("Cascadia Code").
@@ -193,6 +192,19 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 
 	ms := a.monitors[ts.ID]
 	if ms == nil || len(ms.samples) == 0 {
+		if ms != nil && ms.err != "" {
+			ui.Column(c).Grow(1).Fill().Center().Gap(8).Padding(20).Children(func() {
+				iconEl(c, iconAlert, 24, colRed)
+				ui.Text(c, "监控采集失败").FontSize(fsBody).FontWeight(600)
+				ui.Text(c, shortLabel(ms.err, 120)).FontSize(10).TextColor(colMuted2).
+					TextAlign(ui.Center).LineHeight(1.5)
+				if ghostAction(c, t, "inspector-monitor-retry", "重试", iconRefresh).Clicked() {
+					a.stopMonitor(ts.ID)
+					a.startMonitorBackground(ts)
+				}
+			})
+			return
+		}
 		inspectorNotice(c, t, "正在采集服务器指标…", "连接建立后每 2 秒刷新一次")
 		return
 	}

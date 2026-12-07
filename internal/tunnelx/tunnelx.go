@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -119,24 +120,42 @@ func (f *Forward) untrack(c net.Conn) {
 	}
 }
 
-func (f *Forward) proxy(clientConn, remoteConn net.Conn, clientReader io.Reader) {
+func (f *Forward) proxy(clientConn, remoteConn net.Conn, clientReader io.Reader, swapBytes bool) {
 	defer f.untrack(clientConn)
 	defer f.untrack(remoteConn)
 	defer clientConn.Close()
 	defer remoteConn.Close()
+
+	// Local and SOCKS forwards receive on the client connection; a remote
+	// forward is the other way round, because the initiating side is the SSH
+	// server. Swap the counters so the UI's ↓rx/↑tx means the same thing.
+	first := func(n int64) {
+		if swapBytes {
+			f.rx.Add(n)
+		} else {
+			f.tx.Add(n)
+		}
+	}
+	second := func(n int64) {
+		if swapBytes {
+			f.tx.Add(n)
+		} else {
+			f.rx.Add(n)
+		}
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		n, _ := io.Copy(remoteConn, clientReader)
-		f.tx.Add(n)
+		first(n)
 		closeWrite(remoteConn)
 	}()
 	go func() {
 		defer wg.Done()
 		n, _ := io.Copy(clientConn, remoteConn)
-		f.rx.Add(n)
+		second(n)
 		closeWrite(clientConn)
 	}()
 	wg.Wait()
@@ -165,7 +184,7 @@ func (f *Forward) acceptLocal(client *ssh.Client, target string) {
 				remote.Close()
 				return
 			}
-			f.proxy(local, remote, local)
+			f.proxy(local, remote, local, false)
 		}()
 	}
 }
@@ -193,7 +212,7 @@ func (f *Forward) acceptRemote(target string) {
 				local.Close()
 				return
 			}
-			f.proxy(remote, local, remote)
+			f.proxy(remote, local, remote, true)
 		}()
 	}
 }
@@ -204,12 +223,23 @@ func (f *Forward) acceptSOCKS(client *ssh.Client) {
 		if err != nil {
 			return
 		}
+		// Track before the handshake: a client that connects and then stays
+		// silent must still be reachable from Forward.Close.
+		if !f.track(conn) {
+			conn.Close()
+			return
+		}
 		go f.handleSOCKS(client, conn)
 	}
 }
 
 func (f *Forward) handleSOCKS(client *ssh.Client, conn net.Conn) {
+	defer f.untrack(conn)
 	defer conn.Close()
+
+	// A stalled SOCKS handshake must not hold the connection (and its
+	// goroutine) until the process exits.
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 
 	br := bufio.NewReader(conn)
 	ver, err := br.ReadByte()
@@ -222,6 +252,17 @@ func (f *Forward) handleSOCKS(client *ssh.Client, conn net.Conn) {
 	}
 	methods := make([]byte, int(n))
 	if _, err := io.ReadFull(br, methods); err != nil {
+		return
+	}
+	noAuth := false
+	for _, method := range methods {
+		if method == 0 {
+			noAuth = true
+			break
+		}
+	}
+	if !noAuth {
+		_, _ = conn.Write([]byte{5, 0xff})
 		return
 	}
 	if _, err := conn.Write([]byte{5, 0}); err != nil {
@@ -242,24 +283,21 @@ func (f *Forward) handleSOCKS(client *ssh.Client, conn net.Conn) {
 		socksReply(conn, 8) // address type not supported
 		return
 	}
+	// The handshake is done; the outbound dial has its own SSH timeouts.
+	_ = conn.SetDeadline(time.Time{})
 
 	remote, err := client.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		socksReply(conn, 5) // connection refused
 		return
 	}
-	if !f.track(conn) {
-		remote.Close()
-		return
-	}
 	if !f.track(remote) {
-		f.untrack(conn)
 		remote.Close()
 		return
 	}
 
 	socksReply(conn, 0)
-	f.proxy(conn, remote, br)
+	f.proxy(conn, remote, br, false)
 }
 
 func readSocksAddr(r *bufio.Reader, atyp byte) (string, int, error) {

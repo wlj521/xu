@@ -175,7 +175,7 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			itemCount = fmt.Sprintf("已选 %d / %d 项", selected, len(b.remoteEntries))
 		}
 		ui.Text(c, itemCount).FontSize(9.2).
-			Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+			TextColor(colMuted2).NoWrap()
 
 		ui.Box(c).Width(1).Height(15).Background(colLine).MarginX(5)
 
@@ -192,7 +192,7 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 				b.remoteFilter = ""
 			}
 		}
-		up := paneIconButton(c, t, "bf-act-up", iconArrowUp, "返回上一级")
+		up := paneIconButton(c, t, "bf-act-up", iconGoUp, "返回上一级")
 		up.Disabled(b.remoteDir == "/")
 		if up.Clicked() {
 			a.navigateRemote(b, path.Dir(b.remoteDir))
@@ -242,7 +242,7 @@ func (a *App) remoteFilterBar(c *ui.Context, b *fileBrowser) {
 		iconEl(c, iconSearch, 12, colMuted2)
 		input := ui.TextInput(c, &b.remoteFilter).Grow(1).Height(22).
 			FontSize(9.8).Placeholder("筛选当前目录（名称）").
-			SelectionColor(colCyan.Alpha(0.65))
+			SelectionColor(colCyan.Alpha(0.65)).AutoFocus()
 		input.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key != ui.KeyEscape || k.Mods != 0 {
 				return false
@@ -272,7 +272,7 @@ func (a *App) remoteFilterBar(c *ui.Context, b *fileBrowser) {
 
 func (a *App) remotePathField(c *ui.Context, b *fileBrowser) {
 	input := ui.TextInput(c, &b.remotePathInput).Grow(1).Height(22).
-		Font("Cascadia Code").FontSize(9.8).Placeholder("输入远程路径，回车跳转").
+		FontSize(9.8).Placeholder("输入远程路径，回车跳转").
 		SelectionColor(colCyan.Alpha(0.65)).
 		Bind(&b.remotePathFocus)
 	input.OnTextKey(func(k ui.TextKey) bool {
@@ -338,7 +338,7 @@ func (a *App) pathCrumb(c *ui.Context, t *ui.Theme, b *fileBrowser, label, targe
 		btn.Background(t.SurfaceHover)
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(10.2).Font("Cascadia Code").
+		ui.Text(c, label).FontSize(10.2).
 			TextColor(condColor(active, colCyan, colMuted)).NoWrap()
 	})
 	if btn.Clicked() {
@@ -433,7 +433,7 @@ func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string,
 		}
 		row.Children(func() {
 			iconEl(c, iconFolder, 17, condColor(active, colCyan, colMuted))
-			ui.Text(c, shortLabel(label, 22)).FontSize(13).Font("Cascadia Code").
+			ui.Text(c, shortLabel(label, 22)).FontSize(13).
 				TextColor(condColor(active, colText, colText2)).NoWrap()
 		})
 		if row.Clicked() {

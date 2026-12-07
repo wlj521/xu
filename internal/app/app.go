@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -90,6 +91,11 @@ type App struct {
 	password string
 	authMode int
 	keyPath  string
+	// The saved connection's own endpoint, so a saved password is never sent
+	// to a host or account the user has just edited into the form.
+	baseHost     string
+	baseUsername string
+	basePort     int
 	// keyPassphrase is intentionally memory-only: it is never stored in the
 	// session database or the system credential store.
 	keyPassphrase string
@@ -114,6 +120,8 @@ type App struct {
 	connectingProfileID int64
 	connectErr          string
 	status              string
+	lastStatusShown     string
+	connectCancel       context.CancelFunc
 
 	// The in-flight connect is shown on a connecting tab (connTabID) or in
 	// the form the user submitted. connPhase and connStarted drive its
@@ -274,11 +282,13 @@ type App struct {
 	settings             appSettings
 	settingsFontSize     string
 	settingsFontSizeF    float64
+	settingsUIFontPick   string
 	settingsScrollback   string
 	settingsScrollPick   string
 	transferLimitPick    string
 	transferConflictPick string
 	settingsErr          string
+	settingsInvalid      bool
 	settingsStatus       string
 	schemes              *schemePickerState
 	logHL                *logHighlighter
@@ -367,6 +377,7 @@ func New() *App {
 		collapsedGroups:      make(map[int64]bool),
 		logPresetPick:        "通用日志",
 	}
+	a.settingsUIFontPick = uiFontChoiceForFamily(a.settings.UIFontFamily)
 	a.applyLogHighlight()
 	return a
 }
@@ -574,9 +585,18 @@ func (a *App) View(c *ui.Context) {
 			a.saveSettings()
 			if a.settingsErr != "" {
 				a.status = a.settingsErr
+				// Invalid input must not close the dialog and silently drop
+				// every unsaved setting; a persistence failure may close.
+				if a.settingsInvalid {
+					a.settingsOpen = true
+				}
 			}
 			a.settingsStatus = ""
 		}
+		// Build status and notifications last so changes made by the frame's
+		// own handlers appear immediately, above every panel and dialog.
+		a.syncStatusToast(c)
+		a.toastViewport(c)
 	})
 }
 
@@ -678,11 +698,35 @@ func (a *App) passwordForProfileID(id int64) string {
 	if a.store == nil || id == 0 {
 		return ""
 	}
+	if id == a.profileID && a.profileIdentityChanged() {
+		// The form points at a different host or account than the saved row;
+		// the old password belongs to the old target and must not follow it.
+		return ""
+	}
 	pw, err := vault.Get(id, "password")
 	if err != nil {
 		return ""
 	}
 	return pw
+}
+
+func (a *App) profileIdentityChanged() bool {
+	if a.profileID == 0 || a.baseHost == "" {
+		return false
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(a.port))
+	if err != nil {
+		port = 0
+	}
+	return strings.TrimSpace(a.host) != a.baseHost ||
+		strings.TrimSpace(a.username) != a.baseUsername ||
+		port != a.basePort
+}
+
+func (a *App) rememberProfileIdentity(p store.Profile) {
+	a.baseHost = p.Host
+	a.baseUsername = p.Username
+	a.basePort = p.Port
 }
 
 // passwordForAuth returns the password only for password-based profiles. Key
@@ -730,11 +774,39 @@ func (a *App) connect() {
 	a.connecting = true
 	a.status = "正在连接 " + p.Username + "@" + p.Host + "…"
 	ctx, cancel := context.WithCancel(a.ctx)
+	// doConnect defers cancel(), so ctx.Err() is set once it returns; the
+	// asynchronous success callback needs its own flag to know that the user
+	// pressed Cancel.
+	var canceled atomic.Bool
+	a.connectCancel = func() {
+		canceled.Store(true)
+		cancel()
+	}
 	a.startConnectTimer(0)
-	go a.doConnect(ctx, cancel, p, nil)
+	go a.doConnect(ctx, cancel, &canceled, p, nil)
 }
 
-func (a *App) doConnect(ctx context.Context, cancel context.CancelFunc, p sshx.Profile, tab *appTab) {
+// cancelConnect aborts the dial the connection form started and clears the
+// state the form shows; the background handshake notices the canceled context
+// and drops its result.
+func (a *App) cancelConnect() {
+	if a.connectCancel != nil {
+		a.connectCancel()
+		a.connectCancel = nil
+	}
+	if a.connecting {
+		a.connecting = false
+		a.connectingProfileID = 0
+		a.pendingQuickTab = 0
+		a.connTabID = 0
+		a.stopConnectTimer()
+		a.connectErr = ""
+		a.status = "已取消连接"
+	}
+	a.formOpen = false
+}
+
+func (a *App) doConnect(ctx context.Context, cancel context.CancelFunc, canceled *atomic.Bool, p sshx.Profile, tab *appTab) {
 	defer cancel()
 
 	tabID := int64(0)
@@ -746,6 +818,7 @@ func (a *App) doConnect(ctx context.Context, cancel context.CancelFunc, p sshx.P
 		a.post(func() {
 			defer a.startNextPendingConnect()
 			a.stopConnectTimer()
+			a.connectCancel = nil
 			a.connecting = false
 			a.connectingProfileID = 0
 			a.pendingQuickTab = 0
@@ -789,7 +862,40 @@ func (a *App) doConnect(ctx context.Context, cancel context.CancelFunc, p sshx.P
 	// The handshake already signed with the key; do not keep the passphrase
 	// in the session profile or any UI state afterwards.
 	p.KeyPassphrase = ""
-	ts, err := newTermSession(client, p, 100, 30, a.post, a.onTermSearch, a.onTerminalInput, a.termDisplay(), a.logHL)
+	// Opening the shell is a second round trip (channel open, PTY, shell).
+	// A server stuck in PAM/session setup must not leave the tab spinning
+	// forever, so bound this step separately from the handshake.
+	type termResult struct {
+		ts  *termSession
+		err error
+	}
+	termCh := make(chan termResult, 1)
+	go func() {
+		ts, err := newTermSession(client, p, 100, 30, a.post, a.onTermSearch, a.onTerminalInput, a.termDisplay(), a.logHL)
+		termCh <- termResult{ts: ts, err: err}
+	}()
+	var ts *termSession
+	select {
+	case result := <-termCh:
+		ts, err = result.ts, result.err
+	case <-time.After(30 * time.Second):
+		client.Close()
+		go func() {
+			if result := <-termCh; result.ts != nil {
+				result.ts.Close()
+			}
+		}()
+		fail("打开终端会话超时（30 秒），请检查服务器的 sshd 与系统状态")
+		return
+	case <-ctx.Done():
+		client.Close()
+		go func() {
+			if result := <-termCh; result.ts != nil {
+				result.ts.Close()
+			}
+		}()
+		return
+	}
 	if err != nil {
 		client.Close()
 		fail("打开终端失败: " + err.Error())
@@ -803,6 +909,13 @@ func (a *App) doConnect(ctx context.Context, cancel context.CancelFunc, p sshx.P
 
 	a.post(func() {
 		defer a.startNextPendingConnect()
+		// The form's Cancel may have won the race with the last network step;
+		// in that case the session must not appear as a new tab.
+		if canceled != nil && canceled.Load() {
+			ts.Close()
+			return
+		}
+		a.connectCancel = nil
 		// front tells whether the finished session is on the tab the user is
 		// looking at: a dial that finishes in the background must not steal
 		// focus or reset the front tab's layout.
@@ -945,6 +1058,7 @@ func (a *App) saveCurrentProfile(p sshx.Profile) {
 
 	a.profileID = prof.ID
 	a.profileName = prof.Name
+	a.rememberProfileIdentity(prof)
 	if isPasswordAuth(p.AuthType) && p.Password != "" {
 		if err := vault.Set(prof.ID, "password", p.Password); err != nil {
 			a.status = "会话已保存，但密码未写入系统钥匙串"
@@ -990,6 +1104,7 @@ func (a *App) applyProfile(p store.Profile) {
 	a.keyPath = p.KeyPath
 	a.groupChoice = a.groupNameByID(p.GroupID)
 	a.jumpChoice = a.jumpChoiceForID(p.JumpProfileID)
+	a.rememberProfileIdentity(p)
 	a.ensureJumpChoice()
 }
 
@@ -1069,6 +1184,7 @@ func (a *App) saveProfileForm() {
 	}
 	a.profileID = prof.ID
 	a.profileName = prof.Name
+	a.rememberProfileIdentity(prof)
 	if isPasswordAuth(authType) && a.password != "" {
 		if err := vault.Set(prof.ID, "password", a.password); err != nil {
 			a.status = "已保存，但密码未写入系统钥匙串"
@@ -1143,6 +1259,9 @@ func (a *App) resetForm() {
 	a.connectErr = ""
 	a.groupChoice = "未分组"
 	a.jumpChoice = directJumpChoice
+	a.baseHost = ""
+	a.baseUsername = ""
+	a.basePort = 0
 }
 
 func (a *App) refreshProfiles() {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -311,6 +312,9 @@ func (a *App) runBatch() {
 		a.post(func() {
 			a.batchRunning = false
 			a.batchCancel = nil
+			if a.batchErr == "正在取消…" {
+				a.batchErr = ""
+			}
 		})
 	}()
 }
@@ -354,10 +358,22 @@ func (a *App) runBatchOne(ctx context.Context, sp sshx.Profile, setupErr error, 
 	close(done)
 
 	text := string(out)
-	if len(text) > 64<<10 {
-		text = text[:64<<10] + "\n…（输出已截断）"
-	}
+	text = truncateCommandOutput(text, 64<<10)
 	return text, err
+}
+
+func truncateCommandOutput(text string, limit int) string {
+	if limit <= 0 || len(text) <= limit {
+		return text
+	}
+	cut := limit
+	// Back up to the start of the rune at the boundary. Unlike checking
+	// ValidString(text[:cut]), this also keeps most of a binary command's
+	// output instead of truncating everything before its first bad byte.
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "\n…（输出已截断）"
 }
 
 func (a *App) cancelBatch() {

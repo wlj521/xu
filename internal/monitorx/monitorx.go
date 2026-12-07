@@ -161,6 +161,12 @@ func (c *Collector) Stop() {
 
 func (c *Collector) read(ctx context.Context, r io.Reader, onSample func(Sample), onErr func(error)) {
 	defer close(c.done)
+	// Once the remote script is gone, stop the RTT pings too instead of
+	// leaving one global request every interval until the tab is closed.
+	defer func() {
+		c.cancel()
+		_ = c.sess.Close()
+	}()
 
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
@@ -414,7 +420,15 @@ func parse(lines []string, prev *raw, at time.Time) (Sample, raw, error) {
 	if prev != nil {
 		if cur.cpuTotal > prev.cpuTotal {
 			dt := cur.cpuTotal - prev.cpuTotal
-			di := cur.cpuIdle - prev.cpuIdle
+			// iowait is folded into idle and is not strictly monotonic; an
+			// unsigned underflow here would produce a bogus 0% sample.
+			di := uint64(0)
+			if cur.cpuIdle >= prev.cpuIdle {
+				di = cur.cpuIdle - prev.cpuIdle
+			}
+			if di > dt {
+				di = dt
+			}
 			s.CPU = clamp(100*(1-float64(di)/float64(dt)), 0, 100)
 		}
 		secs = at.Sub(prev.at).Seconds()

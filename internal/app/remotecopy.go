@@ -273,8 +273,18 @@ func copyRemoteFileResume(ctx context.Context, source, target *sftp.Client, sour
 		if part.Size() > size {
 			_ = target.Remove(tmp)
 			partExists = false
+		} else if partFile, err := target.Open(tmp); err != nil {
+			_ = target.Remove(tmp)
+			partExists = false
 		} else {
-			offset = part.Size()
+			match := samePrefixWindow(src, partFile, part.Size())
+			partFile.Close()
+			if !match {
+				_ = target.Remove(tmp)
+				partExists = false
+			} else {
+				offset = part.Size()
+			}
 		}
 	}
 	if offset > 0 {
@@ -316,11 +326,8 @@ func copyRemoteFileResume(ctx context.Context, source, target *sftp.Client, sour
 		return fmt.Errorf("复制不完整: %d/%d 字节", st.Size(), size)
 	}
 
-	if err := target.PosixRename(tmp, targetPath); err != nil {
-		_ = target.Remove(targetPath)
-		if err2 := target.Rename(tmp, targetPath); err2 != nil {
-			return err2
-		}
+	if err := replaceRemoteFile(target, tmp, targetPath); err != nil {
+		return err
 	}
 	if info.Mode().Perm() != 0 {
 		_ = target.Chmod(targetPath, info.Mode().Perm())

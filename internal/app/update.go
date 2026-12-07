@@ -75,21 +75,25 @@ func (a *App) AutoCheckUpdates() {
 	case <-a.ctx.Done():
 		return
 	}
-	if a.store == nil || !mygo.Updater.Enabled() {
-		return
-	}
-	settings, err := a.store.Settings(a.ctx)
-	if err != nil {
-		return
-	}
-	if v := settings["update.last_check"]; v != "" {
-		if ts, err := strconv.ParseInt(v, 10, 64); err == nil &&
-			time.Since(time.Unix(ts, 0)) < 24*time.Hour {
+	// The wait above runs off the UI goroutine; everything that touches the
+	// app's state must switch back to it, like every other background task.
+	a.post(func() {
+		if a.ctx.Err() != nil || a.store == nil || !mygo.Updater.Enabled() {
 			return
 		}
-	}
-	_ = a.store.SetSetting(a.ctx, "update.last_check", strconv.FormatInt(time.Now().Unix(), 10))
-	a.checkUpdates(false)
+		settings, err := a.store.Settings(a.ctx)
+		if err != nil {
+			return
+		}
+		if v := settings["update.last_check"]; v != "" {
+			if ts, err := strconv.ParseInt(v, 10, 64); err == nil &&
+				time.Since(time.Unix(ts, 0)) < 24*time.Hour {
+				return
+			}
+		}
+		_ = a.store.SetSetting(a.ctx, "update.last_check", strconv.FormatInt(time.Now().Unix(), 10))
+		a.checkUpdates(false)
+	})
 }
 
 func (a *App) installUpdate() {

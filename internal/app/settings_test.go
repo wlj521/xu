@@ -21,7 +21,7 @@ func TestSettingsViewRenders(t *testing.T) {
 
 	a.settingsSection = 0
 	tt.Frame()
-	for _, want := range []string{"设置", "主题", "强调色", "布局", "外观", "终端", "配色", "连接", "关于"} {
+	for _, want := range []string{"设置", "主题", "字体", "界面字体", "强调色", "布局", "外观", "终端", "配色", "连接", "关于"} {
 		if !tt.HasText(want) {
 			t.Fatalf("appearance settings missing %q; texts = %q", want, tt.Texts())
 		}
@@ -208,6 +208,46 @@ func TestTerminalSchemePersists(t *testing.T) {
 	}
 }
 
+func TestInterfaceFontSettingPersists(t *testing.T) {
+	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
+
+	st, err := store.Open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	a := New()
+	a.SetStore(st)
+	a.settingsUIFontPick = "Arial"
+	a.saveSettings()
+	if a.settingsErr != "" {
+		t.Fatalf("save settings: %s", a.settingsErr)
+	}
+	if a.settings.UIFontFamily != "Arial" {
+		t.Fatalf("interface font = %q, want Arial", a.settings.UIFontFamily)
+	}
+
+	b := New()
+	b.SetStore(st)
+	if b.settings.UIFontFamily != "Arial" || b.settingsUIFontPick != "Arial" {
+		t.Fatalf("loaded interface font = %q (pick %q), want Arial", b.settings.UIFontFamily, b.settingsUIFontPick)
+	}
+
+	// The system choice is stored as an empty family, so a reload keeps it.
+	b.settingsUIFontPick = systemUIFontChoice
+	b.saveSettings()
+	if b.settingsErr != "" {
+		t.Fatalf("save system font: %s", b.settingsErr)
+	}
+	c := New()
+	c.SetStore(st)
+	if c.settings.UIFontFamily != "" || c.settingsUIFontPick != systemUIFontChoice {
+		t.Fatalf("loaded system font = %q (pick %q)", c.settings.UIFontFamily, c.settingsUIFontPick)
+	}
+}
+
 func TestWorkspaceRestoreSettingPersists(t *testing.T) {
 	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
 	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
@@ -230,6 +270,27 @@ func TestWorkspaceRestoreSettingPersists(t *testing.T) {
 	b.SetStore(st)
 	if b.settings.RestoreWorkspace {
 		t.Fatal("workspace restore setting did not persist")
+	}
+}
+
+func TestEditorWrapSettingPersists(t *testing.T) {
+	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
+
+	st, err := store.Open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	a := New()
+	a.SetStore(st)
+	a.setEditorWrap(false)
+
+	b := New()
+	b.SetStore(st)
+	if b.settings.EditorWrap {
+		t.Fatal("editor soft wrap setting did not persist")
 	}
 }
 

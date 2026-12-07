@@ -138,6 +138,45 @@ func (a *App) transferSession(task *transferTask) (*termSession, error) {
 	return nil, errors.New("原 SSH 会话已关闭；未保存的连接无法在重启后恢复传输")
 }
 
+// transferSessionOnMain resolves a session from a transfer worker through the
+// UI thread, which owns a.terms. Reading that slice from the worker raced with
+// tabs being opened, closed or reconnected.
+func (a *App) transferSessionOnMain(task *transferTask) (*termSession, error) {
+	type result struct {
+		ts  *termSession
+		err error
+	}
+	ch := make(chan result, 1)
+	a.post(func() {
+		ts, err := a.transferSession(task)
+		ch <- result{ts: ts, err: err}
+	})
+	select {
+	case r := <-ch:
+		return r.ts, r.err
+	case <-a.ctx.Done():
+		return nil, a.ctx.Err()
+	}
+}
+
+func (a *App) remoteTransferTargetSessionOnMain(task *transferTask, payload *transferRemotePayload) (*termSession, error) {
+	type result struct {
+		ts  *termSession
+		err error
+	}
+	ch := make(chan result, 1)
+	a.post(func() {
+		ts, err := a.remoteTransferTargetSession(task, payload)
+		ch <- result{ts: ts, err: err}
+	})
+	select {
+	case r := <-ch:
+		return r.ts, r.err
+	case <-a.ctx.Done():
+		return nil, a.ctx.Err()
+	}
+}
+
 func (a *App) remoteTransferTargetSession(task *transferTask, payload *transferRemotePayload) (*termSession, error) {
 	if task == nil || payload == nil {
 		return nil, errors.New("目标服务器参数缺失")
@@ -187,7 +226,17 @@ func (a *App) buildTransferWork(task *transferTask) (func(context.Context, func(
 		task.targetSessionID = target.ID
 	}
 	state := newTransferResumeStateFrom(task.payload.Resume)
+	// Directory transfers mark one key per finished file; writing the whole
+	// resume map for every file made the cost grow with the square of the
+	// file count. Coalesce to one snapshot per second; the final snapshot
+	// below is always written when the work function returns.
+	var lastResumeSnapshot time.Time
 	state.onChange = func() {
+		now := time.Now()
+		if !lastResumeSnapshot.IsZero() && now.Sub(lastResumeSnapshot) < time.Second {
+			return
+		}
+		lastResumeSnapshot = now
 		snapshot := state.snapshot()
 		a.post(func() {
 			if a.transferTaskByID(task.id) == nil {
@@ -208,7 +257,7 @@ func (a *App) buildTransferWork(task *transferTask) (func(context.Context, func(
 				a.persistTransferTask(task)
 			})
 		}()
-		ts, err := a.transferSession(task)
+		ts, err := a.transferSessionOnMain(task)
 		if err != nil {
 			return err
 		}
@@ -240,7 +289,7 @@ func (a *App) buildTransferWork(task *transferTask) (func(context.Context, func(
 			if payload.Remote == nil {
 				return errors.New("远程传输任务缺少目标服务器")
 			}
-			target, err := a.remoteTransferTargetSession(task, payload.Remote)
+			target, err := a.remoteTransferTargetSessionOnMain(task, payload.Remote)
 			if err != nil {
 				return err
 			}

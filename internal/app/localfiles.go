@@ -40,7 +40,7 @@ func (a *App) localPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			itemCount = fmt.Sprintf("%d / %d 项", len(b.localEntries), b.localFileTotal())
 		}
 		ui.Text(c, itemCount).FontSize(9.2).
-			Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+			TextColor(colMuted2).NoWrap()
 
 		ui.Box(c).Width(1).Height(15).Background(colLine).MarginX(5)
 
@@ -58,7 +58,7 @@ func (a *App) localPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			}
 		}
 		parent := filepath.Dir(b.localDir)
-		up := paneIconButton(c, t, "lf-act-up", iconArrowUp, "返回上一级")
+		up := paneIconButton(c, t, "lf-act-up", iconGoUp, "返回上一级")
 		up.Disabled(parent == b.localDir)
 		if up.Clicked() {
 			a.navigateLocal(b, parent)
@@ -101,7 +101,7 @@ func (a *App) localPathCrumb(c *ui.Context, t *ui.Theme, b *fileBrowser, label, 
 		btn.Background(t.SurfaceHover)
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(10.2).Font("Cascadia Code").
+		ui.Text(c, label).FontSize(10.2).
 			TextColor(condColor(active, colCyan, colMuted)).NoWrap()
 	})
 	if btn.Clicked() {
@@ -120,7 +120,7 @@ func (a *App) localFilterBar(c *ui.Context, b *fileBrowser) {
 		iconEl(c, iconSearch, 12, colMuted2)
 		input := ui.TextInput(c, &b.localFilter).Grow(1).Height(22).
 			FontSize(9.8).Placeholder("筛选当前目录（名称）").
-			SelectionColor(colCyan.Alpha(0.65))
+			SelectionColor(colCyan.Alpha(0.65)).AutoFocus()
 		input.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key != ui.KeyEscape || k.Mods != 0 {
 				return false
@@ -148,7 +148,7 @@ func (a *App) localFilterBar(c *ui.Context, b *fileBrowser) {
 
 func (a *App) localPathField(c *ui.Context, b *fileBrowser) {
 	input := ui.TextInput(c, &b.localPathInput).Grow(1).Height(22).
-		Font("Cascadia Code").FontSize(9.8).Placeholder("输入本地路径，回车跳转").
+		FontSize(9.8).Placeholder("输入本地路径，回车跳转").
 		SelectionColor(colCyan.Alpha(0.65)).
 		Bind(&b.localPathFocus)
 	input.OnTextKey(func(k ui.TextKey) bool {
@@ -289,7 +289,7 @@ func bottomLocalCell(c *ui.Context, b *fileBrowser, row, col int) {
 		fileCell(c, f, "—", col, chosen)
 	case 2:
 		ui.Text(c, f.ModTime().Format("2006/01/02 15:04")).FontSize(10.2).
-			Font("Cascadia Code").TextColor(colMuted).NoWrap()
+			TextColor(colMuted).NoWrap()
 	}
 }
 

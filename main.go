@@ -15,6 +15,12 @@ import (
 )
 
 func main() {
+	// One process owns the session database and its migrations; a second
+	// launch just asks the running instance to come forward.
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
 	// The portable build embeds its native DLLs; this unpacks them and points
 	// the SQLite and terminal plugins at them before any plugin loads.
 	if err := bundle.Prepare(); err != nil {

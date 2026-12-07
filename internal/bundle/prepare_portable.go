@@ -7,6 +7,7 @@
 package bundle
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -36,11 +37,13 @@ func Prepare() error {
 	if err != nil {
 		return err
 	}
+	// Point the terminal at the library as soon as it is ready: a failure
+	// unpacking the SQLite DLL must not also break the terminal.
+	_ = os.Setenv("MYGO_GHOSTTY_VT", ghostty)
 	sqlite, err := unpack(dir, "Sqlitecore.dll", sqliteDLL)
 	if err != nil {
 		return err
 	}
-	_ = os.Setenv("MYGO_GHOSTTY_VT", ghostty)
 	_ = os.Setenv("MYGO_NATIVE_SQLITECORE", sqlite)
 	return nil
 }
@@ -65,7 +68,12 @@ func runtimeDir() (string, error) {
 func unpack(dir, name string, data []byte) (string, error) {
 	path := filepath.Join(dir, name)
 	if info, err := os.Stat(path); err == nil && info.Size() == int64(len(data)) {
-		return path, nil
+		// Reuse a byte-identical copy. If it cannot be read (antivirus or
+		// another process briefly holding it), keep the old size-only reuse:
+		// overwriting a locked file would only fail the whole startup.
+		if existing, err := os.ReadFile(path); err != nil || bytes.Equal(existing, data) {
+			return path, nil
+		}
 	}
 	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {

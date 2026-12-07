@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -398,7 +399,7 @@ func bottomRemoteCell(c *ui.Context, b *fileBrowser, row, col int) {
 		fileCell(c, f, "—", 1, chosen)
 	case 2:
 		ui.Text(c, f.ModTime().Format("2006/01/02 15:04")).FontSize(10.2).
-			Font("Cascadia Code").TextColor(colMuted).NoWrap()
+			TextColor(colMuted).NoWrap()
 	}
 }
 
@@ -462,18 +463,18 @@ func fileVisual(f os.FileInfo) (*ui.SVG, ui.Color) {
 
 // fileTypeIcon shows the entry's type, in the type's color only for the row
 // chosen, as the folder tree colors only the folder it is in: the list stays
-// quiet until something is selected.
+// quiet until something is selected. The icon keeps its layout slot but has
+// no tile background, matching the folder tree.
 func fileTypeIcon(c *ui.Context, f os.FileInfo, chosen bool) ui.Element {
 	icon, color := fileVisual(f)
 	if !chosen {
 		color = colMuted
 	}
-	tile := ui.Box(c).Size(22, 22).Shrink(0).Radius(6).
-		Background(color.Alpha(0.11)).Center()
-	tile.Children(func() {
-		iconEl(c, icon, 14.5, color)
+	slot := ui.Box(c).Size(22, 22).Shrink(0).Center()
+	slot.Children(func() {
+		iconEl(c, icon, 15, color)
 	})
-	return tile
+	return slot
 }
 
 func fileCell(c *ui.Context, f os.FileInfo, owner string, col int, chosen bool) {
@@ -485,24 +486,24 @@ func fileCell(c *ui.Context, f os.FileInfo, owner string, col int, chosen bool) 
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			fileTypeIcon(c, f, chosen)
-			ui.Text(c, name).FontSize(12.2).Font("Cascadia Code").
+			ui.Text(c, name).FontSize(12.2).
 				TextColor(condColor(chosen, colText, colText2)).NoWrap()
 		})
 	case 1:
 		if !f.IsDir() {
-			ui.Text(c, humanSize(f.Size())).FontSize(10).Font("Cascadia Code").
+			ui.Text(c, humanSize(f.Size())).FontSize(10).
 				TextColor(colMuted).TextAlign(ui.End).NoWrap()
 		}
 	case 2:
-		ui.Text(c, fileKind(f)).FontSize(10).Font("Cascadia Code").TextColor(colMuted).NoWrap()
+		ui.Text(c, fileKind(f)).FontSize(10).TextColor(colMuted).NoWrap()
 	case 3:
 		ui.Text(c, f.ModTime().Format("2006/01/02 15:04")).FontSize(10).
-			Font("Cascadia Code").TextColor(colMuted).NoWrap()
+			TextColor(colMuted).NoWrap()
 	case 4:
-		ui.Text(c, f.Mode().Perm().String()).FontSize(10).Font("Cascadia Code").
+		ui.Text(c, f.Mode().Perm().String()).FontSize(10).
 			TextColor(colFilePerm).NoWrap()
 	case 5:
-		ui.Text(c, owner).FontSize(10).Font("Cascadia Code").TextColor(colMuted).NoWrap()
+		ui.Text(c, owner).FontSize(10).TextColor(colMuted).NoWrap()
 	}
 }
 
@@ -867,6 +868,100 @@ func (a *App) chooseDownloadDestination(b *fileBrowser, f os.FileInfo) (string, 
 	})
 }
 
+// replaceRemoteFile installs tmp at remote without deleting remote before the
+// new content is in place. posix-rename replaces atomically; when the server
+// does not support it, a plain rename is tried, and only servers that refuse
+// to replace an existing target use a backup swap. A failure leaves the old
+// file (or its backup) in place.
+func replaceRemoteFile(client *sftp.Client, tmp, remote string) error {
+	if err := client.PosixRename(tmp, remote); err == nil {
+		return nil
+	}
+	renameErr := client.Rename(tmp, remote)
+	if renameErr == nil {
+		return nil
+	}
+	info, err := client.Stat(remote)
+	if err != nil || info.IsDir() {
+		// Do not move a directory aside to replace it with a file.
+		return renameErr
+	}
+	backup := fmt.Sprintf("%s.xu-bak-%d", remote, time.Now().UnixNano())
+	if err := client.Rename(remote, backup); err != nil {
+		return err
+	}
+	if err := client.Rename(tmp, remote); err != nil {
+		if restoreErr := client.Rename(backup, remote); restoreErr != nil {
+			return fmt.Errorf("%w（原文件保留在 %s）", err, backup)
+		}
+		return err
+	}
+	_ = client.Remove(backup)
+	return nil
+}
+
+// replaceLocalFile is the same backup swap for this machine's disk. Windows
+// refuses to rename over an existing file, so the old file is moved aside and
+// restored if installing the new one fails.
+func replaceLocalFile(tmp, local string) error {
+	if _, err := os.Stat(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, local); err == nil {
+		return nil
+	}
+	info, err := os.Stat(local)
+	if err != nil {
+		return os.Rename(tmp, local)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("目标已是目录: %s", local)
+	}
+	backup := fmt.Sprintf("%s.xu-bak-%d", local, time.Now().UnixNano())
+	if err := os.Rename(local, backup); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, local); err != nil {
+		if restoreErr := os.Rename(backup, local); restoreErr != nil {
+			return fmt.Errorf("%w（原文件保留在 %s）", err, backup)
+		}
+		return err
+	}
+	_ = os.Remove(backup)
+	return nil
+}
+
+const resumeProbeBytes = 64 << 10
+
+// samePrefixWindow reports whether two files agree on the first and last probe
+// windows of the partial file. A .part/.xu-part file is only resumed when it
+// still looks like the same source, never a different file that happens to
+// share the target name.
+func samePrefixWindow(a, b io.ReaderAt, size int64) bool {
+	if size <= 0 {
+		return true
+	}
+	window := func(off int64, n int) bool {
+		bufA := make([]byte, n)
+		if _, err := io.ReadFull(io.NewSectionReader(a, off, int64(n)), bufA); err != nil {
+			return false
+		}
+		bufB := make([]byte, n)
+		if _, err := io.ReadFull(io.NewSectionReader(b, off, int64(n)), bufB); err != nil {
+			return false
+		}
+		return bytes.Equal(bufA, bufB)
+	}
+	n := int(min(size, resumeProbeBytes))
+	if !window(0, n) {
+		return false
+	}
+	if size > int64(n) {
+		return window(size-int64(n), n)
+	}
+	return true
+}
+
 func uploadFile(ctx context.Context, client *sftp.Client, local, remote string, report func(int64, int64)) error {
 	src, err := os.Open(local)
 	if err != nil {
@@ -895,12 +990,9 @@ func uploadFile(ctx context.Context, client *sftp.Client, local, remote string, 
 		return err
 	}
 
-	if err := client.PosixRename(tmp, remote); err != nil {
-		_ = client.Remove(remote)
-		if err2 := client.Rename(tmp, remote); err2 != nil {
-			client.Remove(tmp)
-			return err2
-		}
+	if err := replaceRemoteFile(client, tmp, remote); err != nil {
+		// Keep tmp: the upload itself succeeded and a retry can reuse it.
+		return err
 	}
 	return nil
 }
@@ -933,15 +1025,8 @@ func downloadFile(ctx context.Context, client *sftp.Client, remote, local string
 		return err
 	}
 
-	if err := os.Rename(tmp, local); err != nil {
-		// Windows refuses to replace an existing file with Rename.
-		if removeErr := os.Remove(local); removeErr == nil {
-			err = os.Rename(tmp, local)
-		}
-		if err != nil {
-			os.Remove(tmp)
-			return err
-		}
+	if err := replaceLocalFile(tmp, local); err != nil {
+		return err
 	}
 	return nil
 }
@@ -966,8 +1051,18 @@ func uploadFileResume(ctx context.Context, client *sftp.Client, local, remote st
 		if part.Size() > st.Size() {
 			_ = client.Remove(tmp)
 			partExists = false
+		} else if partFile, err := client.Open(tmp); err != nil {
+			_ = client.Remove(tmp)
+			partExists = false
 		} else {
-			offset = part.Size()
+			match := samePrefixWindow(src, partFile, part.Size())
+			partFile.Close()
+			if !match {
+				_ = client.Remove(tmp)
+				partExists = false
+			} else {
+				offset = part.Size()
+			}
 		}
 	}
 	if offset > 0 {
@@ -977,7 +1072,11 @@ func uploadFileResume(ctx context.Context, client *sftp.Client, local, remote st
 	}
 
 	if offset < st.Size() || !partExists {
-		dst, err := client.OpenFile(tmp, os.O_WRONLY|os.O_CREATE)
+		flags := os.O_WRONLY | os.O_CREATE
+		if offset == 0 {
+			flags |= os.O_TRUNC
+		}
+		dst, err := client.OpenFile(tmp, flags)
 		if err != nil {
 			return err
 		}
@@ -999,11 +1098,8 @@ func uploadFileResume(ctx context.Context, client *sftp.Client, local, remote st
 		}
 	}
 
-	if err := client.PosixRename(tmp, remote); err != nil {
-		_ = client.Remove(remote)
-		if err2 := client.Rename(tmp, remote); err2 != nil {
-			return err2
-		}
+	if err := replaceRemoteFile(client, tmp, remote); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1028,8 +1124,18 @@ func downloadFileResume(ctx context.Context, client *sftp.Client, remote, local 
 		if part.Size() > st.Size() {
 			_ = os.Remove(tmp)
 			partExists = false
+		} else if partFile, err := os.Open(tmp); err != nil {
+			_ = os.Remove(tmp)
+			partExists = false
 		} else {
-			offset = part.Size()
+			match := samePrefixWindow(src, partFile, part.Size())
+			partFile.Close()
+			if !match {
+				_ = os.Remove(tmp)
+				partExists = false
+			} else {
+				offset = part.Size()
+			}
 		}
 	}
 	if offset > 0 {
@@ -1039,7 +1145,11 @@ func downloadFileResume(ctx context.Context, client *sftp.Client, remote, local 
 	}
 
 	if offset < st.Size() || !partExists {
-		dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE, 0o644)
+		flags := os.O_WRONLY | os.O_CREATE
+		if offset == 0 {
+			flags |= os.O_TRUNC
+		}
+		dst, err := os.OpenFile(tmp, flags, 0o644)
 		if err != nil {
 			return err
 		}
@@ -1061,13 +1171,8 @@ func downloadFileResume(ctx context.Context, client *sftp.Client, remote, local 
 		}
 	}
 
-	if err := os.Rename(tmp, local); err != nil {
-		if removeErr := os.Remove(local); removeErr == nil {
-			err = os.Rename(tmp, local)
-		}
-		if err != nil {
-			return err
-		}
+	if err := replaceLocalFile(tmp, local); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1171,19 +1276,24 @@ func (a *App) quickRemoveSelected(b *fileBrowser, remote bool) {
 					a.fileErr = "删除后刷新失败，已记录日志"
 				}
 			}()
-			if a.browsers == nil || a.browsers[b.termID] != b {
-				return
-			}
 			b.quickDel = false
-			b.loadRemote()
+			current := a.browsers != nil && a.browsers[b.termID] == b
+			if current {
+				b.loadRemote()
+			}
 			switch {
 			case err == nil:
 				a.status = "已删除 " + name
 			case errors.Is(err, context.Canceled):
 				a.status = "已停止删除"
 			default:
-				a.status = ""
-				a.fileErr = "删除失败: " + err.Error()
+				msg := "删除失败: " + err.Error()
+				if current {
+					a.status = ""
+					a.fileErr = msg
+				} else {
+					a.status = msg
+				}
 			}
 		})
 	}()

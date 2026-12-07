@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -128,7 +129,11 @@ func dialWithProgress(ctx context.Context, p Profile, trust TrustFunc, progress 
 			_ = jump.Close()
 			return nil, err
 		}
-		raw = &jumpConn{Conn: raw, jump: jump}
+		// The direct-tcpip channel cannot carry a deadline (its SetDeadline
+		// reports "not supported"), so wrap it: expiring a deadline closes the
+		// channel, which makes the handshake return instead of hanging on a
+		// target that never sends its banner.
+		raw = &deadlineConn{Conn: &jumpConn{Conn: raw, jump: jump}}
 	} else {
 		report(PhaseTCP)
 		d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
@@ -208,6 +213,55 @@ func (c *jumpConn) Close() error {
 		return err
 	}
 	return jumpErr
+}
+
+// deadlineConn supplies the deadline behavior a chanConn through a jump host
+// does not implement: reaching the deadline closes the connection.
+type deadlineConn struct {
+	net.Conn
+	mu     sync.Mutex
+	timer  *time.Timer
+	closed bool
+}
+
+func (c *deadlineConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	if t.IsZero() || c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	wait := time.Until(t)
+	if wait <= 0 {
+		c.closed = true
+		c.mu.Unlock()
+		return c.Conn.Close()
+	}
+	c.timer = time.AfterFunc(wait, func() {
+		c.mu.Lock()
+		c.closed = true
+		c.mu.Unlock()
+		_ = c.Conn.Close()
+	})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *deadlineConn) SetReadDeadline(t time.Time) error  { return c.SetDeadline(t) }
+func (c *deadlineConn) SetWriteDeadline(t time.Time) error { return c.SetDeadline(t) }
+
+func (c *deadlineConn) Close() error {
+	c.mu.Lock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.closed = true
+	c.mu.Unlock()
+	return c.Conn.Close()
 }
 
 func dialThroughJump(ctx context.Context, jump *ssh.Client, addr string) (net.Conn, error) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/pkg/sftp"
@@ -46,27 +47,31 @@ func buildDownloadPlan(client *sftp.Client, remoteRoot, localRoot string) (downl
 	plan := downloadPlan{
 		items: []downloadItem{{remote: remoteRoot, local: localRoot, dir: true}},
 	}
-	if err := appendRemoteTree(client, remoteRoot, localRoot, &plan); err != nil {
+	if err := appendRemoteTree(client, remoteRoot, localRoot, localRoot, &plan); err != nil {
 		return downloadPlan{}, err
 	}
 	return plan, nil
 }
 
-func appendRemoteTree(client *sftp.Client, remoteDir, localDir string, plan *downloadPlan) error {
+func appendRemoteTree(client *sftp.Client, remoteDir, localDir, localRoot string, plan *downloadPlan) error {
 	entries, err := client.ReadDir(remoteDir)
 	if err != nil {
 		return err
 	}
+	used := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if entry.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
 		remote := path.Join(remoteDir, entry.Name())
-		local := filepath.Join(localDir, entry.Name())
+		local := filepath.Join(localDir, localDownloadName(used, entry.Name()))
+		if !pathWithin(localRoot, local) {
+			continue
+		}
 		switch {
 		case entry.IsDir():
 			plan.items = append(plan.items, downloadItem{remote: remote, local: local, dir: true})
-			if err := appendRemoteTree(client, remote, local, plan); err != nil {
+			if err := appendRemoteTree(client, remote, local, localRoot, plan); err != nil {
 				return err
 			}
 		case entry.Mode().IsRegular():
@@ -79,6 +84,33 @@ func appendRemoteTree(client *sftp.Client, remoteDir, localDir string, plan *dow
 		}
 	}
 	return nil
+}
+
+// localDownloadName maps a remote entry name to a safe Windows file name and
+// keeps names in one directory unique, so a server cannot collide two entries
+// or write outside the chosen folder.
+func localDownloadName(used map[string]bool, remoteName string) string {
+	name := safeLocalName(remoteName)
+	candidate := name
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for i := 2; used[strings.ToLower(candidate)]; i++ {
+		if stem == "" {
+			candidate = fmt.Sprintf("%s (%d)", name, i)
+		} else {
+			candidate = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		}
+	}
+	used[strings.ToLower(candidate)] = true
+	return candidate
+}
+
+func pathWithin(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func downloadDirectory(ctx context.Context, client *sftp.Client, remoteRoot, localRoot string, conflict transferConflict, report func(int64, int64)) error {

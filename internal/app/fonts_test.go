@@ -3,6 +3,8 @@ package app
 import (
 	"slices"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestNormalizeFontFamily(t *testing.T) {
@@ -29,6 +31,44 @@ func TestTerminalFontChoicesKeepCurrentFamily(t *testing.T) {
 	}
 	if !slices.Contains(choices, "Missing Terminal Font") {
 		t.Fatalf("current font missing from choices: %v", choices)
+	}
+}
+
+func TestInterfaceFontChoicesKeepCurrentFamily(t *testing.T) {
+	choices := interfaceFontChoices("Missing Interface Font")
+	if len(choices) == 0 || choices[0] != systemUIFontChoice {
+		t.Fatalf("interface font choices must start with %q: %v", systemUIFontChoice, choices)
+	}
+	if !slices.Contains(choices, "Missing Interface Font") {
+		t.Fatalf("current interface font missing from choices: %v", choices)
+	}
+}
+
+func TestInterfaceFontChoiceMapping(t *testing.T) {
+	if got := uiFontChoiceForFamily("  "); got != systemUIFontChoice {
+		t.Fatalf("empty interface family choice = %q", got)
+	}
+	if got := uiFontFamilyForChoice(systemUIFontChoice); got != "" {
+		t.Fatalf("system interface choice family = %q", got)
+	}
+	if got := uiFontChoiceForFamily(" Arial "); got != "Arial" {
+		t.Fatalf("custom interface family choice = %q", got)
+	}
+}
+
+func TestInterfaceFontChoicesHideIconFonts(t *testing.T) {
+	families := cleanUIFontFamilies([]ui.FontFamily{
+		{Name: "Arial"},
+		{Name: "Segoe UI Symbol"},
+		{Name: "Webdings"},
+		{Name: "Segoe MDL2 Assets"},
+		{Name: "Segoe UI Variable Text"},
+		{Name: "@MS Gothic"},
+		{Name: "Arial"},
+	})
+	want := []string{"Arial", "Segoe UI Variable Text"}
+	if !slices.Equal(families, want) {
+		t.Fatalf("interface families = %v, want %v", families, want)
 	}
 }
 

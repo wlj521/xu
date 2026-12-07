@@ -171,10 +171,14 @@ func (a *App) submitRename() {
 		if b.client == nil {
 			err = fmt.Errorf("SSH 连接不可用")
 		} else {
-			err = b.client.Rename(
-				path.Join(b.remoteDir, a.renameOld),
-				path.Join(b.remoteDir, name),
-			)
+			target := path.Join(b.remoteDir, name)
+			// OpenSSH's sftp-server renames over an existing file without a
+			// prompt, so refuse the rename here instead of losing that file.
+			if _, statErr := b.client.Lstat(target); statErr == nil {
+				a.renameErr = "目标名称已存在，请换一个名称"
+				return
+			}
+			err = b.client.Rename(path.Join(b.remoteDir, a.renameOld), target)
 		}
 	} else {
 		err = os.Rename(

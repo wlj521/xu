@@ -1,12 +1,36 @@
 package app
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
 	"xu/internal/store"
 )
+
+func TestTruncateCommandOutputKeepsBinaryPrefix(t *testing.T) {
+	limit := 64 << 10
+	text := strings.Repeat("a", 8) + string([]byte{0xff}) + strings.Repeat("b", limit)
+	got := truncateCommandOutput(text, limit)
+	if len(got) < limit {
+		t.Fatalf("binary output was cut to %d bytes, want about %d", len(got), limit)
+	}
+	if !strings.HasSuffix(got, "（输出已截断）") {
+		t.Fatalf("missing truncation marker: %q", got[max(0, len(got)-32):])
+	}
+}
+
+func TestTruncateCommandOutputDoesNotSplitRune(t *testing.T) {
+	limit := 64 << 10
+	text := strings.Repeat("a", limit-1) + "界" + strings.Repeat("b", 32)
+	got := truncateCommandOutput(text, limit)
+	prefix := strings.TrimSuffix(got, "\n…（输出已截断）")
+	if !utf8.ValidString(prefix) {
+		t.Fatalf("output prefix ends with a partial rune: %q", prefix[max(0, len(prefix)-8):])
+	}
+}
 
 func TestBatchPanelRendersInDock(t *testing.T) {
 	a := New()

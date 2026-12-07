@@ -205,7 +205,6 @@ func (a *App) raiseMonitorAlert(ts *termSession, kind, server, message string, c
 		a.monitorAlerts = a.monitorAlerts[:100]
 	}
 	a.pendingMonitorToasts = append(a.pendingMonitorToasts, message)
-	a.status = message
 
 	if a.settings.MonitorDesktop && a.win != nil && !a.win.IsFocused() {
 		go notifyMonitorDesktop("Xu · 服务器告警", message)

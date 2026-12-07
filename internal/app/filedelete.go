@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -594,7 +595,12 @@ func (r *treeRemover) removeRemote(target string) error {
 			return err
 		}
 		for _, e := range entries {
-			if err := r.remove(path.Join(target, e.Name())); err != nil {
+			name := e.Name()
+			if name == "" || name == "." || name == ".." ||
+				strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
+				return fmt.Errorf("拒绝删除 %s 中的异常名称 %q", target, name)
+			}
+			if err := r.remove(path.Join(target, name)); err != nil {
 				return err
 			}
 		}

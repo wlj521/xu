@@ -14,3 +14,5 @@ var fallbackFontFamilies = []string{
 func systemFontFamilies() []string {
 	return fallbackFontFamilies
 }
+
+func defaultUIFontFamily() string { return "" }

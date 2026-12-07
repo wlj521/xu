@@ -267,7 +267,16 @@ func (a *App) exportBackup() {
 		return
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	// Write beside the target and install it in one step, so a failed export
+	// cannot truncate the backup the user already had.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		a.backupFailure("写入备份失败: " + err.Error())
+		return
+	}
+	if err := replaceLocalFile(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		a.backupFailure("写入备份失败: " + err.Error())
 		return
 	}

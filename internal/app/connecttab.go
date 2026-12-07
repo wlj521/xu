@@ -106,7 +106,7 @@ func (a *App) startConnectToTab(p store.Profile, tab *appTab, origin int64) {
 	tab.conn = &connectingTab{profile: p, cancel: cancel, origin: origin}
 
 	a.startConnectTimer(tab.id)
-	go a.doConnect(ctx, cancel, sp, tab)
+	go a.doConnect(ctx, cancel, nil, sp, tab)
 }
 
 // closeConnectOrigin closes the quick-connect page a successful connection

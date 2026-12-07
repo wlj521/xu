@@ -18,6 +18,7 @@ const githubURL = "https://github.com/wlj521/xu"
 
 type appSettings struct {
 	FontFamily          string
+	UIFontFamily        string
 	FontSize            int
 	ScrollbackMB        int
 	Theme               int         // 0 follows the system, 1 dark, 2 light
@@ -29,6 +30,7 @@ type appSettings struct {
 	RestoreWorkspace    bool        // reopens the previous server tabs
 	TransferConcurrency int         // concurrent transfer tasks
 	TransferConflict    int         // 0 overwrite, 1 skip, 2 rename
+	EditorWrap          bool        // soft-wrap long lines in the built-in editor
 	MonitorAlerts       bool        // threshold alerts for connected servers
 	MonitorDisconnect   bool        // notify when a connected server drops
 	MonitorDesktop      bool        // desktop notifications while Xu is unfocused
@@ -44,10 +46,12 @@ type appSettings struct {
 
 func defaultSettings() appSettings {
 	return appSettings{
-		FontSize: 13, ScrollbackMB: 10, Theme: 1,
+		UIFontFamily: defaultUIFontFamily(),
+		FontSize:     13, ScrollbackMB: 10, Theme: 1,
 		Accent: defaultAccent, CopyOnSelect: true, FindHighlight: true, AutoReconnect: true,
 		RestoreWorkspace:    true,
 		TransferConcurrency: 2, TransferConflict: int(transferConflictOverwrite),
+		EditorWrap:        true,
 		MonitorAlerts:     true,
 		MonitorDisconnect: true,
 		MonitorDesktop:    true,
@@ -110,8 +114,10 @@ func (a *App) openSettings() {
 	a.formOpen = false
 	a.searchOpen = false
 	a.settingsErr = ""
+	a.settingsInvalid = false
 	a.settingsStatus = ""
 	a.settingsFontPick = fontChoiceForFamily(a.settings.FontFamily)
+	a.settingsUIFontPick = uiFontChoiceForFamily(a.settings.UIFontFamily)
 	a.settingsFontSizeF = float64(a.settings.FontSize)
 	a.settingsScrollPick = fmt.Sprintf("%d MB", a.settings.ScrollbackMB)
 	a.refreshKnownHosts()
@@ -239,7 +245,7 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 						a.settingsScheme(c, t)
 					} else {
 						ui.Scroll(c).Grow(1).Children(func() {
-							ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 12, 0).Children(func() {
+							ui.Column(c).FillWidth().Gap(6).Padding(0, 16, 12, 0).Children(func() {
 								ui.Column(c).FillWidth().Children(func() {
 									switch section {
 									case 1:
@@ -255,6 +261,12 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 									}
 								})
 							})
+						})
+					}
+					if a.settingsErr != "" {
+						ui.Box(c).FillWidth().Padding(9, 10).Radius(7).
+							Background(colRed.Alpha(0.07)).Border(1, colRed.Alpha(0.2)).Children(func() {
+							ui.Text(c, a.settingsErr).FontSize(10).TextColor(colRed).LineHeight(1.45)
 						})
 					}
 				})
@@ -285,7 +297,7 @@ func (a *App) settingsView(c *ui.Context, t *ui.Theme) {
 		})
 
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Width(680).Gap(14).Children(func() {
+			ui.Column(c).Width(680).Padding(0, 16, 0, 0).Gap(14).Children(func() {
 				switch a.settingsSection {
 				case 1:
 					a.settingsTerminal(c, t)
@@ -311,6 +323,16 @@ func (a *App) settingsAppearance(c *ui.Context, t *ui.Theme) {
 			a.themeChoiceCard(c, t, "set-theme-dark", "深色", 1, "dark")
 			a.themeChoiceCard(c, t, "set-theme-light", "浅色", 2, "light")
 			a.themeChoiceCard(c, t, "set-theme-system", "跟随系统", 0, "system")
+		})
+	})
+
+	settingsGroup(c, "字体", false, func() {
+		settingsRow(c, "界面字体", "用于面板、对话框与文件列表等界面文字；选择后立即生效。", func() {
+			pick := ui.Combobox(c, &a.settingsUIFontPick, interfaceFontChoices(a.settings.UIFontFamily)).
+				Width(250).Height(31).Label("界面字体")
+			if pick.Changed() {
+				a.settings.UIFontFamily = uiFontFamilyForChoice(a.settingsUIFontPick)
+			}
 		})
 	})
 
@@ -571,7 +593,9 @@ func (a *App) schemeRows() []string {
 func (a *App) schemeRow(row ui.ListRow, name string) {
 	c := row.Context
 	selected := row.Selected()
-	el := ui.Row(c).FillWidth().Height(31).Padding(0, 8).Gap(8).
+	// The right padding keeps the swatches and check mark clear of the
+	// list's scroll bar, which paints over the row at the edge.
+	el := ui.Row(c).FillWidth().Height(31).Padding(0, 22, 0, 8).Gap(8).
 		Radius(6).AlignItems(ui.Center)
 	// An opaque row hides the list's accent choice; the bar and check mark
 	// say which scheme is active without a full-width accent fill.
@@ -983,6 +1007,9 @@ func (a *App) loadSettings() {
 	if v := values["terminal.font.family"]; v != "" {
 		a.settings.FontFamily = v
 	}
+	if v, ok := values["ui.font.family"]; ok {
+		a.settings.UIFontFamily = strings.TrimSpace(v)
+	}
 	if v := values["terminal.font.size"]; v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 8 && n <= 40 {
 			a.settings.FontSize = n
@@ -1031,6 +1058,9 @@ func (a *App) loadSettings() {
 			a.settings.TransferConflict = n
 		}
 	}
+	if values["editor.soft_wrap"] == "0" {
+		a.settings.EditorWrap = false
+	}
 	if values["connection.monitor_alerts"] == "0" {
 		a.settings.MonitorAlerts = false
 	}
@@ -1066,6 +1096,7 @@ func (a *App) loadSettings() {
 	a.settingsFontSizeF = float64(a.settings.FontSize)
 	a.settingsScrollPick = fmt.Sprintf("%d MB", a.settings.ScrollbackMB)
 	a.settingsFontPick = fontChoiceForFamily(a.settings.FontFamily)
+	a.settingsUIFontPick = uiFontChoiceForFamily(a.settings.UIFontFamily)
 	a.transferLimitPick = transferConcurrencyLabel(a.settings.TransferConcurrency)
 	a.transferConflictPick = transferConflictLabel(transferConflict(a.settings.TransferConflict))
 	a.monitorCPUPick = monitorPercentInput(a.settings.MonitorCPU)
@@ -1079,38 +1110,46 @@ func (a *App) loadSettings() {
 }
 
 func (a *App) saveSettings() {
+	a.settingsInvalid = false
 	size, err := strconv.Atoi(strings.TrimSpace(a.settingsFontSize))
 	if err != nil || size < 8 || size > 40 {
 		a.settingsErr = "字号需在 8–40 之间"
+		a.settingsInvalid = true
 		return
 	}
 	scroll, err := strconv.Atoi(strings.TrimSpace(a.settingsScrollback))
 	if err != nil || scroll < 1 || scroll > 100 {
 		a.settingsErr = "回滚缓冲需在 1–100 MB 之间"
+		a.settingsInvalid = true
 		return
 	}
 	cpu, ok := monitorPercentValue(a.monitorCPUPick)
 	if !ok {
 		a.settingsErr = "CPU 阈值需为 50–100 的整数"
+		a.settingsInvalid = true
 		return
 	}
 	memory, ok := monitorPercentValue(a.monitorMemPick)
 	if !ok {
 		a.settingsErr = "内存阈值需为 50–100 的整数"
+		a.settingsInvalid = true
 		return
 	}
 	disk, ok := monitorPercentValue(a.monitorDiskPick)
 	if !ok {
 		a.settingsErr = "磁盘阈值需为 50–100 的整数"
+		a.settingsInvalid = true
 		return
 	}
 	latency, ok := monitorLatencyValue(a.monitorLatencyPick)
 	if !ok {
 		a.settingsErr = "延迟阈值需为 50–5000 的整数"
+		a.settingsInvalid = true
 		return
 	}
 
 	a.settings.FontFamily = strings.TrimSpace(a.settings.FontFamily)
+	a.settings.UIFontFamily = uiFontFamilyForChoice(a.settingsUIFontPick)
 	a.settings.FontSize = size
 	a.settings.ScrollbackMB = scroll
 	a.settings.TransferConcurrency = transferConcurrencyValue(a.transferLimitPick)
@@ -1138,6 +1177,7 @@ func (a *App) saveSettings() {
 	if a.store != nil {
 		values := map[string]string{
 			"terminal.font.family":          a.settings.FontFamily,
+			"ui.font.family":                a.settings.UIFontFamily,
 			"terminal.font.size":            strconv.Itoa(size),
 			"terminal.scrollback_mb":        strconv.Itoa(scroll),
 			"terminal.theme":                strconv.Itoa(a.settings.Theme),
@@ -1150,6 +1190,7 @@ func (a *App) saveSettings() {
 			"workspace.restore":             boolText(a.settings.RestoreWorkspace),
 			"transfer.concurrency":          strconv.Itoa(a.settings.TransferConcurrency),
 			"transfer.conflict":             strconv.Itoa(a.settings.TransferConflict),
+			"editor.soft_wrap":              boolText(a.settings.EditorWrap),
 			"connection.monitor_alerts":     boolText(a.settings.MonitorAlerts),
 			"connection.monitor_disconnect": boolText(a.settings.MonitorDisconnect),
 			"connection.monitor_desktop":    boolText(a.settings.MonitorDesktop),
@@ -1287,4 +1328,6 @@ func (a *App) applyTermSettings() {
 		ts.Term.SetTheme(display.Light, display.Dark)
 		ts.Term.SetCopyOnSelect(copyOnSelect(display))
 	}
+	// The editor follows the terminal scheme and palette.
+	a.refreshEditorWindow()
 }

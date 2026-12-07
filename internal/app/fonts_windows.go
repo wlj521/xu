@@ -6,6 +6,10 @@ import "golang.org/x/sys/windows/registry"
 
 const fontsRegistryPath = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`
 
+// defaultUIFontFamily is Windows 11's interface text face, as WinUI uses it;
+// Windows 10 falls back to Segoe UI when it is missing.
+func defaultUIFontFamily() string { return "Segoe UI Variable Text" }
+
 func systemFontFamilies() []string {
 	var names []string
 	for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {

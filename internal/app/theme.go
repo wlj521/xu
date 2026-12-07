@@ -353,7 +353,7 @@ func (a *App) applyTheme(c *ui.Context) *ui.Theme {
 	base.Radius = 8
 	base.Spacing = 3
 	base.FontSize = 11
-	base.Font = "Segoe UI Variable Text"
+	base.Font = a.settings.UIFontFamily
 
 	c.SetTheme(&base)
 	return &base

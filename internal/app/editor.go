@@ -109,7 +109,7 @@ func (a *App) openRemoteEditor(b *fileBrowser, remote string) {
 		remote:   remote,
 		local:    local,
 		buffer:   buf,
-		state:    &editor.State{Buffer: buf, Indent: editor.IndentDetect},
+		state:    a.newEditorState(buf),
 		baseSize: st.Size(),
 		baseMod:  st.ModTime(),
 	})
@@ -117,6 +117,43 @@ func (a *App) openRemoteEditor(b *fileBrowser, remote string) {
 	a.fileErr = ""
 	a.status = "已打开 " + name
 	a.showEditorWindow()
+}
+
+func (a *App) newEditorState(buf *editor.Buffer) *editor.State {
+	return &editor.State{
+		Buffer:   buf,
+		Indent:   editor.IndentDetect,
+		SoftWrap: a.settings.EditorWrap,
+		Bindings: editorBindings(),
+		Theme:    a.editorTheme(),
+	}
+}
+
+// editorBindings removes the editor's view-local Alt+Z toggle. The app owns
+// soft wrap so the toolbar state and the setting cannot drift from the view.
+func editorBindings() []editor.Binding {
+	all := editor.DefaultBindings()
+	out := make([]editor.Binding, 0, len(all))
+	for _, binding := range all {
+		if binding.Command == editor.ToggleSoftWrap {
+			continue
+		}
+		out = append(out, binding)
+	}
+	return out
+}
+
+func (a *App) setEditorWrap(wrap bool) {
+	a.settings.EditorWrap = wrap
+	for _, es := range a.editorSessions {
+		if es != nil && es.state != nil {
+			es.state.SoftWrap = wrap
+		}
+	}
+	if a.store != nil {
+		_ = a.store.SetSetting(a.ctx, "editor.soft_wrap", boolText(wrap))
+	}
+	a.refreshEditorWindow()
 }
 
 // ensureEditorWindow creates the editor's own top-level window. It is
@@ -181,7 +218,7 @@ func (a *App) editorWindowView(c *ui.Context) {
 	}
 
 	ui.Column(c).Fill().Background(colPanel).Children(func() {
-		a.editorHeader(c, es)
+		a.editorHeader(c, t, es)
 		if len(a.editorSessions) > 1 {
 			a.editorTabStrip(c, t)
 		}
@@ -196,10 +233,14 @@ func (a *App) editorWindowView(c *ui.Context) {
 			})
 		}
 
+		if c.Shortcut(ui.Alt, ui.KeyZ) && !c.ShortcutRepeated() {
+			a.setEditorWrap(!a.settings.EditorWrap)
+		}
 		if c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveEditor(es)
 		}
 
+		es.state.Theme = a.editorTheme()
 		editor.View(c, es.state).Grow(1).FillWidth().AutoFocus()
 	})
 }
@@ -224,7 +265,7 @@ func (a *App) syncEditorWindowTitle() {
 	}
 }
 
-func (a *App) editorHeader(c *ui.Context, es *editorSession) {
+func (a *App) editorHeader(c *ui.Context, t *ui.Theme, es *editorSession) {
 	ui.Row(c).Height(54).Shrink(0).Padding(0, 15).Gap(10).AlignItems(ui.Center).
 		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(8).Shrink(0).
@@ -255,6 +296,11 @@ func (a *App) editorHeader(c *ui.Context, es *editorSession) {
 			ui.Text(c, ending).FontSize(8.2).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 		}
 
+		wrap := quietAction(c, t, "editor-wrap", "自动换行", iconWrap, a.settings.EditorWrap).
+			Tooltip("自动换行（Alt+Z）")
+		if wrap.Clicked() {
+			a.setEditorWrap(!a.settings.EditorWrap)
+		}
 		if primaryAction(c, "editor-save", "保存", iconSave).Disabled(es.saving).Clicked() {
 			a.saveEditor(es)
 		}
@@ -341,6 +387,9 @@ func (a *App) saveEditor(es *editorSession) {
 		es.err = "写入临时文件失败: " + err.Error()
 		return
 	}
+	// The upload sends this snapshot, not the live buffer. Remember which
+	// revision it is so edits made while the upload runs stay marked dirty.
+	version := es.buffer.Version()
 
 	es.saving = true
 	es.err = ""
@@ -353,7 +402,11 @@ func (a *App) saveEditor(es *editorSession) {
 				return
 			}
 
-			es.buffer.MarkSaved()
+			if es.buffer.Version() == version {
+				es.buffer.MarkSaved()
+			} else {
+				a.status = "已保存；上传期间的新修改尚未保存"
+			}
 			a.syncEditorWindowTitle()
 			if st, err := es.browser.client.Stat(es.remote); err == nil {
 				es.baseSize = st.Size()
