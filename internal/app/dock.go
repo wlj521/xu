@@ -52,14 +52,14 @@ func (a *App) dockHead(c *ui.Context, t *ui.Theme) {
 		}{
 			{dockFiles, "文件", iconFolder, -1},
 			{dockTunnels, "隧道", iconLink, tunnelCount},
-			{dockCommands, "命令", iconCommand, -1},
+			{dockCommands, "命令", iconPrompt, -1},
 		}
 		for _, item := range tabs {
 			item := item
 			active := dockTab(a.bottomFileTab) == item.tab
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("dock-tab-%d", item.tab))).
-				Height(tabPillHeight).Padding(0, 11).Radius(tabPillRadius).Gap(6).AlignItems(ui.Center)
-			b = styleTabPill(b, active)
+				Height(tabStripHeight).Padding(0, 11).Radius(0).Gap(6).AlignItems(ui.Center)
+			b = styleTabUnderline(b, active)
 			b.Children(func() {
 				iconEl(c, item.icon, 13, condColor(active, colCyan, colMuted))
 				ui.Text(c, item.label).FontSize(10.8).FontWeight(condWeight(active, 600, 500)).
@@ -89,16 +89,10 @@ func (a *App) dockHead(c *ui.Context, t *ui.Theme) {
 			if p := a.profileForTerm(ts); p != nil && p.Name != "" {
 				label = p.Name
 			}
-			if ts.local {
-				label = "本地终端"
-			}
 			ui.Text(c, shortLabel(label, 20)).FontSize(8.5).Font("Cascadia Code").
 				TextColor(colMuted).NoWrap()
 			if b := a.browsers[ts.ID]; b != nil {
 				path := b.remoteDir
-				if ts.local {
-					path = b.localDir
-				}
 				if path != "" {
 					ui.Text(c, shortLabel(path, 24)).FontSize(8.5).Font("Cascadia Code").
 						TextColor(colMuted2).NoWrap()
@@ -144,27 +138,16 @@ func (a *App) dockFilesPanel(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	var b *fileBrowser
-	if ts.local {
-		b = a.ensureLocalBrowser(ts)
-	} else {
-		var err error
-		b, err = a.ensureFileBrowser(ts)
-		if err != nil {
-			a.dockNotice(c, "打开 SFTP 失败", err.Error())
-			return
-		}
+	var err error
+	b, err = a.ensureFileBrowser(ts)
+	if err != nil {
+		a.dockNotice(c, "打开 SFTP 失败", err.Error())
+		return
 	}
 
-	ui.Column(c).Grow(1).FillHeight().Padding(0, 0, 6, 0).Gap(4).Children(func() {
-		if a.fileErr != "" {
-			ui.Text(c, shortLabel(a.fileErr, 120)).FontSize(9).TextColor(colRed).NoWrap()
-		}
-		if ts.local {
-			a.localPane(c, b, t)
-			return
-		}
-		// SSH sessions show the remote browser: a full-width breadcrumb
-		// above the directory tree and file table.
+	ui.Column(c).Grow(1).FillHeight().Children(func() {
+		// SSH sessions show the remote browser: the directory tree on the
+		// left, with the breadcrumb bar above the file table on the right.
 		a.bottomFilesPane(c, t, b)
 	})
 }
@@ -182,20 +165,12 @@ func (a *App) ensureDockBrowser() {
 	if ts == nil {
 		return
 	}
-	if ts.local {
-		a.ensureLocalBrowser(ts)
-		return
-	}
 	if _, err := a.ensureFileBrowser(ts); err != nil {
 		a.fileErr = "打开 SFTP 失败: " + err.Error()
 	}
 }
 
 func (a *App) setDockTab(tab dockTab) {
-	if ts := a.activeTerminal(); ts != nil && ts.local {
-		a.status = "本地终端不显示底部面板"
-		return
-	}
 	if tab == dockTransfers {
 		a.openTransferPopup()
 		return
@@ -224,10 +199,6 @@ func (a *App) toggleDock() {
 	ts := a.activeTerminal()
 	if ts == nil {
 		a.status = "请先打开一个终端"
-		return
-	}
-	if ts.local {
-		a.status = "本地终端不显示底部面板"
 		return
 	}
 	if a.bottomFiles {
@@ -263,7 +234,7 @@ func (a *App) transferPopover(c *ui.Context, t *ui.Theme) {
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Row(c).Height(44).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
-				iconEl(c, iconUpload, 14, colCyan)
+				iconEl(c, iconTransfer, 14, colCyan)
 				ui.Text(c, "传输队列").FontSize(11.5).FontWeight(650).TextColor(colText).NoWrap()
 				summary := fmt.Sprintf("%d 个任务", len(a.transferTasks))
 				if active > 0 || queued > 0 {
@@ -551,7 +522,7 @@ func transferIcon(kind transferKind, label string) *ui.SVG {
 
 func (a *App) reloadDockForwards() {
 	ts := a.activeTerminal()
-	if ts == nil || ts.local {
+	if ts == nil {
 		return
 	}
 	a.savedForwards = nil
@@ -566,10 +537,6 @@ func (a *App) dockTunnelsPanel(c *ui.Context, t *ui.Theme) {
 	ts := a.activeTerminal()
 	if ts == nil {
 		a.dockNotice(c, "未连接", "打开 SSH 会话后可以创建端口转发")
-		return
-	}
-	if ts.local {
-		a.dockNotice(c, "本地终端不支持隧道", "打开一台 SSH 服务器后再配置转发")
 		return
 	}
 	list := a.forwards[ts.ID]

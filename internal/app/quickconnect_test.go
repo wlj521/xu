@@ -74,8 +74,8 @@ func TestQuickConnectPageEmptyState(t *testing.T) {
 	if !tt.HasText("还没有保存的连接") {
 		t.Fatalf("empty state missing; texts = %q", tt.Texts())
 	}
-	if !tt.HasText("本机终端") {
-		t.Fatalf("empty state must offer the local terminal; texts = %q", tt.Texts())
+	if tt.HasText("本机终端") {
+		t.Fatalf("empty state must not offer a local terminal; texts = %q", tt.Texts())
 	}
 
 	if err := tt.Click("新建连接"); err != nil {

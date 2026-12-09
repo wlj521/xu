@@ -25,11 +25,6 @@ func (a *App) openForwards() {
 		a.status = "请先打开一个终端"
 		return
 	}
-	if ts.local {
-		a.status = "本地终端不支持端口转发"
-		return
-	}
-
 	if a.finding {
 		a.closeFind()
 	}

@@ -110,14 +110,8 @@ func (a *App) submitGroupForm() {
 		a.status = "保存分组失败: " + err.Error()
 		return
 	}
-	editing := a.groupEditID != 0
 	a.cancelGroupForm()
 	a.refreshGroups()
-	if editing {
-		a.status = "已重命名分组为 " + name
-	} else {
-		a.status = "已创建分组 " + name
-	}
 }
 
 func (a *App) deleteGroup(g store.Group) {

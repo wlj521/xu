@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestStatusToastUpdatesInPlaceAtBottomRight(t *testing.T) {
+func TestStatusToastUpdatesInPlaceAtTopRight(t *testing.T) {
 	a := New()
 	a.stop()
 	tt := ui.NewTester(a.View, 1440, 900)
@@ -30,8 +30,8 @@ func TestStatusToastUpdatesInPlaceAtBottomRight(t *testing.T) {
 	if !ok {
 		t.Fatalf("completion toast cannot be located; texts = %q", tt.Texts())
 	}
-	if box.X < 900 || box.Y < 700 {
-		t.Fatalf("toast is not at the bottom right: %+v", box)
+	if box.X < 1100 || box.X+box.W < 1400 || box.Y < 60 || box.Y > 120 {
+		t.Fatalf("toast is not at the top right below the tab strip: %+v", box)
 	}
 
 	a.status = ""

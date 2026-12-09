@@ -79,7 +79,7 @@ func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 	}
 	connections := 0
 	for _, ts := range a.terms {
-		if ts != nil && !ts.local && !ts.exited {
+		if ts != nil && !ts.exited {
 			connections++
 		}
 	}
@@ -95,7 +95,7 @@ func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.quitConfirmOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 520)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Height(62).Shrink(0).Padding(0, 18).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
@@ -120,7 +120,7 @@ func (a *App) quitConfirmModal(c *ui.Context, t *ui.Theme) {
 			})
 
 			ui.Column(c).FillWidth().Padding(18, 18).Gap(11).Children(func() {
-				ui.Text(c, fmt.Sprintf("退出会断开全部 SSH 连接（当前 %d 个在线会话），本地终端也会关闭，正在进行的传输会暂停。", connections)).
+				ui.Text(c, fmt.Sprintf("退出会断开全部 SSH 连接（当前 %d 个在线会话），正在进行的传输会暂停。", connections)).
 					FontSize(10.5).TextColor(colText2).LineHeight(1.55)
 				if dirtyEditors > 0 {
 					ui.Box(c).FillWidth().Padding(9, 10).Radius(6).

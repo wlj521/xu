@@ -116,16 +116,16 @@ func (a *App) transferSession(task *transferTask) (*termSession, error) {
 	if task == nil {
 		return nil, errors.New("传输任务不存在")
 	}
-	if ts := a.termSessionByID(task.sessionID); ts != nil && !ts.local && ts.client != nil && !ts.exited {
+	if ts := a.termSessionByID(task.sessionID); ts != nil && ts.client != nil && !ts.exited {
 		return ts, nil
 	}
 	if task.profileID != 0 {
 		if active := a.activeTerminal(); active != nil && active.profileID == task.profileID &&
-			!active.local && active.client != nil && !active.exited {
+			active.client != nil && !active.exited {
 			return active, nil
 		}
 		for _, ts := range a.terms {
-			if ts.profileID == task.profileID && !ts.local && ts.client != nil && !ts.exited {
+			if ts.profileID == task.profileID && ts.client != nil && !ts.exited {
 				return ts, nil
 			}
 		}
@@ -182,17 +182,17 @@ func (a *App) remoteTransferTargetSession(task *transferTask, payload *transferR
 		return nil, errors.New("目标服务器参数缺失")
 	}
 	if ts := a.termSessionByID(task.targetSessionID); ts != nil &&
-		!ts.local && ts.client != nil && !ts.exited &&
+		ts.client != nil && !ts.exited &&
 		(payload.TargetProfileID == 0 || ts.profileID == payload.TargetProfileID) {
 		return ts, nil
 	}
 	if payload.TargetProfileID != 0 {
 		if active := a.activeTerminal(); active != nil && active.profileID == payload.TargetProfileID &&
-			!active.local && active.client != nil && !active.exited {
+			active.client != nil && !active.exited {
 			return active, nil
 		}
 		for _, ts := range a.terms {
-			if ts.profileID == payload.TargetProfileID && !ts.local && ts.client != nil && !ts.exited {
+			if ts.profileID == payload.TargetProfileID && ts.client != nil && !ts.exited {
 				return ts, nil
 			}
 		}
@@ -509,7 +509,6 @@ func (a *App) resumeTransfer(id int64) {
 	task.err = ""
 	task.cancelRequested = false
 	a.persistTransferTask(task)
-	a.status = "已重新加入传输队列"
 	a.pumpTransfers()
 }
 
@@ -569,9 +568,7 @@ func (a *App) refreshTransferViews(task *transferTask) {
 	if b == nil {
 		return
 	}
-	if task.kind == transferDownload {
-		b.loadLocal()
-	} else {
+	if task.kind != transferDownload {
 		b.loadRemote()
 	}
 }

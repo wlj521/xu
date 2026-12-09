@@ -26,7 +26,7 @@ func (a *App) connectionsPage(c *ui.Context, t *ui.Theme) {
 
 	openCount := 0
 	for _, ts := range a.terms {
-		if !ts.local && !ts.exited {
+		if !ts.exited {
 			openCount++
 		}
 	}
@@ -37,7 +37,6 @@ func (a *App) connectionsPage(c *ui.Context, t *ui.Theme) {
 			func() {
 				if ghostAction(c, t, "conn-page-refresh", "刷新", iconRefresh).Clicked() {
 					a.refreshProfiles()
-					a.status = "连接列表已刷新"
 				}
 				if primaryAction(c, "conn-page-new", "新建连接", iconPlus).Clicked() {
 					a.openConnectForm()

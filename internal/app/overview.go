@@ -26,7 +26,7 @@ func (a *App) openServerOverview() {
 	}
 	a.overviewOpen = true
 	for _, ts := range a.terms {
-		if ts == nil || ts.local || ts.exited || ts.client == nil {
+		if ts == nil || ts.exited || ts.client == nil {
 			continue
 		}
 		a.startMonitorBackground(ts)
@@ -36,7 +36,7 @@ func (a *App) openServerOverview() {
 func (a *App) serverOverviewRows() []serverOverviewRow {
 	rows := make([]serverOverviewRow, 0, len(a.tabs))
 	for i, tab := range a.tabs {
-		if tab.kind != tabTerminal || tab.term == nil || tab.term.local {
+		if tab.kind != tabTerminal || tab.term == nil {
 			continue
 		}
 		ts := tab.term
@@ -103,7 +103,7 @@ func (a *App) serverOverviewModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.overviewOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(w).Height(h).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Height(64).Shrink(0).Padding(0, 18).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
@@ -256,7 +256,7 @@ func (a *App) finishServerOverviewNavigation() {
 	a.overviewOpen = false
 	if idx := a.tabIndexByID(tabID); idx >= 0 {
 		a.activateTabIndex(idx)
-		if ts := a.activeTerminal(); ts != nil && !ts.local {
+		if ts := a.activeTerminal(); ts != nil {
 			a.startMonitorFor(ts, true)
 			a.monitorOpen = true
 		}
@@ -273,7 +273,7 @@ func (a *App) overviewMetric(c *ui.Context, label, value, detail string, color u
 
 func (a *App) monitorAlertBanner(c *ui.Context, t *ui.Theme) {
 	ts := a.activeTerminal()
-	if ts == nil || ts.local {
+	if ts == nil {
 		return
 	}
 	notice, ok := a.latestActiveMonitorAlertForTerm(ts.ID)

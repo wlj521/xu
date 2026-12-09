@@ -52,10 +52,9 @@ func (a *App) shellMain(c *ui.Context, t *ui.Theme) {
 			a.quickConnectView(c, t)
 		case len(a.terms) == 0:
 			a.shellWelcome(c, t)
-		case a.monitorOpen && a.activeTerminal() != nil && !a.activeTerminal().local:
+		case a.monitorOpen && a.activeTerminal() != nil:
 			a.monitorView(c, t)
 		default:
-			local := a.activeTerminal() != nil && a.activeTerminal().local
 			termPane := func() {
 				ui.Column(c).FillHeight().Background(colTermBg).Children(func() {
 					if a.splitReady() {
@@ -66,7 +65,7 @@ func (a *App) shellMain(c *ui.Context, t *ui.Theme) {
 					a.terminal(c)
 				})
 			}
-			if !local && a.bottomFiles {
+			if a.bottomFiles {
 				// The divider between the terminal and the file dock can be
 				// dragged up and down; double-click resets it to 64%.
 				split := ui.SplitVerticalPercent(c, &a.splitPercent, termPane, func() {
@@ -80,9 +79,7 @@ func (a *App) shellMain(c *ui.Context, t *ui.Theme) {
 				}
 			} else {
 				termPane()
-				if !local {
-					a.dockShell(c, t)
-				}
+				a.dockShell(c, t)
 			}
 		}
 	})
@@ -116,10 +113,15 @@ func (a *App) sessionAction(c *ui.Context, t *ui.Theme, key string, icon *ui.SVG
 // transferSessionAction sits after the terminal's clear-screen action. Its
 // badge counts running, queued and paused jobs; the popover is anchored to
 // this button rather than the title bar.
-func (a *App) transferSessionAction(c *ui.Context, t *ui.Theme) ui.Element {
+func (a *App) transferSessionAction(c *ui.Context, t *ui.Theme) {
 	active, queued, _, _ := a.transferQueueStats()
 	waiting := a.transferWaitingCount()
 	total := active + queued + waiting
+	// Without a connected server and with nothing in flight, the queue
+	// has nowhere to go, so its entry stays hidden.
+	if total == 0 && !a.transferOpen && !a.anyLiveSession() {
+		return
+	}
 
 	b := ui.ButtonBase(c.Key("ts-transfers")).Size(26, 26).Radius(6).Center().
 		Tooltip("传输队列").Label("传输队列").Bind(&a.transferAnchor)
@@ -138,7 +140,7 @@ func (a *App) transferSessionAction(c *ui.Context, t *ui.Theme) ui.Element {
 		color = colAmber
 	}
 	b.Children(func() {
-		iconEl(c, iconUpload, 13, color)
+		iconEl(c, iconTransfer, 13, color)
 		if total == 0 {
 			return
 		}
@@ -158,7 +160,6 @@ func (a *App) transferSessionAction(c *ui.Context, t *ui.Theme) ui.Element {
 	if b.Clicked() {
 		a.toggleTransferPopup()
 	}
-	return b
 }
 
 func condColor(cond bool, yes, no ui.Color) ui.Color {
@@ -191,12 +192,23 @@ func (a *App) profileConnected(id int64) bool {
 	return a.openSessionsForProfile(id) > 0
 }
 
+// anyLiveSession reports whether any terminal session is still open, which
+// is the state the transfer entry keys off.
+func (a *App) anyLiveSession() bool {
+	for _, ts := range a.terms {
+		if ts != nil && !ts.exited {
+			return true
+		}
+	}
+	return false
+}
+
 // openSessionsForProfile counts the live terminal tabs of one saved server,
 // so the launcher can show that the same host is open more than once.
 func (a *App) openSessionsForProfile(id int64) int {
 	n := 0
 	for _, ts := range a.terms {
-		if !ts.local && !ts.exited && ts.profileID == id {
+		if !ts.exited && ts.profileID == id {
 			n++
 		}
 	}
@@ -234,7 +246,7 @@ func (a *App) shellWelcome(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) welcomeHero(c *ui.Context, t *ui.Theme, wide bool) {
-	ui.Column(c).FillWidth().Padding(26).Radius(16).
+	ui.Column(c).FillWidth().Padding(26).Radius(12).
 		Gradient(colPanelTop, colPanelDeep, 135).Border(1, colLine).
 		Shadow(0, 18, 46, 0, ui.Hex("#000000").Alpha(0.16)).Children(func() {
 		if wide {
@@ -273,13 +285,9 @@ func (a *App) welcomeIntro(c *ui.Context, t *ui.Theme, grow bool) {
 		ui.Row(c).Gap(9).Margin(2, 0, 0, 0).Children(func() {
 			if primaryAction(c, "welcome-quick", "快速连接", iconPlus).Clicked() {
 				a.openQuickTab()
-				a.status = "从快速连接中选择服务器"
 			}
 			if ghostAction(c, t, "welcome-manager", "连接管理", iconManager).Clicked() {
 				a.openConnectionManager()
-			}
-			if ghostAction(c, t, "welcome-local", "本地终端", iconTerm).Clicked() {
-				a.OpenLocalTerminal()
 			}
 		})
 		ui.Row(c).Gap(6).Margin(1, 0, 0, 0).Children(func() {
@@ -354,7 +362,7 @@ func (a *App) welcomeFeatures(c *ui.Context, t *ui.Theme, wide bool) {
 		})
 		if wide {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				a.welcomeFeature(c, iconTerm, "多标签终端", "SSH 与本地 Shell", colCyan)
+				a.welcomeFeature(c, iconTerm, "多标签终端", "SSH 多标签会话", colCyan)
 				a.welcomeFeature(c, iconFolder, "SFTP 文件", "浏览、上传、编辑", colViolet)
 				a.welcomeFeature(c, iconActivity, "实时监控", "CPU、内存、网络", colGreen)
 				a.welcomeFeature(c, iconLink, "端口转发", "本地、远程、SOCKS5", colAmber)
@@ -362,7 +370,7 @@ func (a *App) welcomeFeatures(c *ui.Context, t *ui.Theme, wide bool) {
 			return
 		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			a.welcomeFeature(c, iconTerm, "多标签终端", "SSH 与本地 Shell", colCyan)
+			a.welcomeFeature(c, iconTerm, "多标签终端", "SSH 多标签会话", colCyan)
 			a.welcomeFeature(c, iconFolder, "SFTP 文件", "浏览、上传、编辑", colViolet)
 		})
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -463,7 +471,7 @@ func (a *App) connectModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.formOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 600)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Height(64).Shrink(0).Padding(0, 18).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {

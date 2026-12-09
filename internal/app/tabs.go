@@ -220,12 +220,6 @@ func (a *App) tabTitle(tab *appTab) string {
 		return "新标签页"
 	}
 	term := tab.term
-	if term.local {
-		if term.Title != "" {
-			return term.Title
-		}
-		return "本地终端"
-	}
 	if p := a.profileForTerm(term); p != nil && p.Name != "" {
 		return p.Name
 	}
@@ -311,9 +305,6 @@ func (a *App) tabDotColor(tab *appTab) ui.Color {
 	if tab.term.exited {
 		return colRed
 	}
-	if tab.term.local {
-		return colViolet
-	}
 	return colGreen
 }
 
@@ -357,7 +348,6 @@ func (a *App) closeTabIndex(i int) {
 	if len(a.tabs) == 0 {
 		a.activeTab = 0
 		a.activeTerm = -1
-		a.status = "没有打开的会话，点 + 快速连接"
 		return
 	}
 	if a.activeTab > i || a.activeTab >= len(a.tabs) {
@@ -432,11 +422,6 @@ func (a *App) duplicateTab(tab *appTab) {
 	if ts == nil {
 		return
 	}
-	if ts.local {
-		a.duplicateLocalTab()
-		return
-	}
-
 	p, profileID := ts.profile, ts.profileID
 	title := a.tabDisplayTitle(tab)
 	a.status = "正在复制标签 " + title + "…"
@@ -477,17 +462,6 @@ func (a *App) duplicateTab(tab *appTab) {
 	}()
 }
 
-func (a *App) duplicateLocalTab() {
-	ts, err := newLocalTerminal(a.post, a.onTermSearch, a.termDisplay())
-	if err != nil {
-		a.status = "复制本地标签失败: " + err.Error()
-		return
-	}
-	a.terms = append(a.terms, ts)
-	a.openTermTab(ts)
-	a.status = "已复制本地标签"
-}
-
 func (a *App) connectTab(tab *appTab) {
 	if tab == nil {
 		return
@@ -518,14 +492,6 @@ func (a *App) connectTab(tab *appTab) {
 		return
 	}
 	ts := tab.term
-	if ts.local {
-		if ts.exited {
-			a.status = "本地终端已退出，请新开标签"
-		} else {
-			a.status = "本地终端无需连接"
-		}
-		return
-	}
 	if ts.reconnecting {
 		a.status = "标签正在连接，请稍候"
 		return
@@ -561,7 +527,7 @@ func (a *App) connectAllTabs() {
 		}
 		if tab.kind == tabTerminal && tab.term != nil {
 			ts := tab.term
-			if ts.local || ts.reconnecting || (!ts.exited && ts.client != nil) {
+			if ts.reconnecting || (!ts.exited && ts.client != nil) {
 				continue
 			}
 			a.reconnect(ts)
@@ -641,17 +607,11 @@ func (a *App) disconnectSession(ts *termSession) {
 	ts.exited = true
 	ts.reconnectErr = ""
 	a.removeSyncInputSession(ts.ID)
-	if ts.local {
-		if ts.Term != nil {
-			ts.Term.Close()
-		}
-	} else {
-		if ts.conn != nil {
-			_ = ts.conn.Close()
-		}
-		if ts.client != nil {
-			_ = ts.client.Close()
-		}
+	if ts.conn != nil {
+		_ = ts.conn.Close()
+	}
+	if ts.client != nil {
+		_ = ts.client.Close()
 	}
 	a.status = "已断开 " + shortLabel(ts.Title, 28)
 }
@@ -723,7 +683,7 @@ func (a *App) tabsStripScrollWidth(c *ui.Context, quick bool) float32 {
 		// SSH sessions add the sync-input action to the right-hand group;
 		// without reserving it the transfer button is the item that gets
 		// squeezed out when the tabs fill the strip.
-		if ts := a.activeTerminal(); ts != nil && !ts.local {
+		if ts := a.activeTerminal(); ts != nil {
 			fixed += 30
 		}
 	}
@@ -756,22 +716,6 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 
 	ui.Row(c).Height(tabStripHeight).Shrink(0).Padding(0, 10).Gap(4).AlignItems(ui.Center).
 		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
-		manager := ui.ButtonBase(c.Key("tab-manager")).Size(32, tabPillHeight).Radius(tabPillRadius).Center().
-			Tooltip("连接管理器").Label("连接管理器")
-		manager.Border(1, ui.Transparent)
-		if manager.Hovered() || a.managerOpen {
-			manager.Background(colPanel)
-			manager.Border(1, colLine2)
-		}
-		manager.Children(func() {
-			iconEl(c, iconManager, 20, colCyan)
-		})
-		if manager.Clicked() {
-			a.openConnectionManager()
-		}
-
-		ui.Box(c).Width(1).Height(20).Background(colLine).MarginX(2)
-
 		// Tabs scroll sideways when they outgrow the strip; the scroller is
 		// only as wide as the tabs while they fit, so "+" sits right after
 		// the last tab, and stays pinned when they do not.
@@ -784,10 +728,10 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 					title := a.tabDisplayTitle(tab)
 					var closed bool
 					tabEl := ui.ButtonBase(c.Key(fmt.Sprintf("tab-%d", tab.id))).
-						Height(tabPillHeight).Padding(0, 10).Gap(6).Radius(tabPillRadius).AlignItems(ui.Center).
+						Height(tabStripHeight).Padding(0, 10).Gap(6).Radius(0).AlignItems(ui.Center).
 						Label(fmt.Sprintf("标签页 %d：%s", i+1, title)).
 						Tooltip(fmt.Sprintf("标签页 %d · %s", i+1, title))
-					tabEl = styleTabPill(tabEl, active)
+					tabEl = styleTabUnderline(tabEl, active)
 					tabEl.ContextMenu(func(m *ui.Menu) {
 						a.tabContextMenu(m, tab)
 					})
@@ -861,7 +805,6 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 		})
 		if add.Clicked() {
 			a.openQuickTab()
-			a.status = "从快速连接中选择服务器"
 		}
 
 		ui.Text(c, "").Grow(1)
@@ -872,13 +815,19 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 				ui.Text(c, "点击卡片新开标签页").FontSize(9).
 					Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 			}
-			// The transfer queue stays reachable even when no terminal tab is
-			// in front (a quick-connect page or a restored, idle tab).
+			// The transfer queue stays reachable while any session is live
+			// or transfers are pending, even with no terminal tab in front
+			// (a quick-connect page); it hides when nothing is connected
+			// and the queue is empty.
 			a.transferSessionAction(c, t)
 			return
 		}
 		if ts != nil {
 			ui.Box(c).Width(1).Height(14).Background(colLine).MarginX(4)
+			if a.sessionAction(c, t, "ts-clear", iconBroom, "清屏", false, false).Clicked() {
+				a.quickCmdOpen = false
+				a.clearTerminal(ts)
+			}
 			splitIcon := iconLayoutV
 			splitTip := "终端分屏"
 			if a.terminalSplit != nil && a.terminalSplit.layout == splitLayoutRows {
@@ -890,15 +839,15 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 			splitAction := a.sessionAction(c, t, "ts-terminal-split", splitIcon, splitTip,
 				a.terminalSplit != nil && a.splitActive(), false)
 			splitAction.Menu(func(m *ui.Menu) { a.terminalSplitMenu(m) })
-			if !ts.local {
+			{
 				tip := "同步输入"
 				if a.syncInputEnabled {
 					tip = fmt.Sprintf("同步输入已启用 · %d 个标签", a.syncInputCount())
 				}
-				syncAction := a.sessionAction(c, t, "ts-sync-input", iconSync, tip, a.syncInputEnabled, false)
+				syncAction := a.sessionAction(c, t, "ts-sync-input", iconKeyboard, tip, a.syncInputEnabled, false)
 				syncAction.Menu(func(m *ui.Menu) { a.syncInputMenu(m) })
 			}
-			quickCmd := a.sessionAction(c, t, "ts-quick-commands", iconCommand,
+			quickCmd := a.sessionAction(c, t, "ts-quick-commands", iconBolt,
 				"快捷命令", a.quickCmdOpen, false).Bind(&a.quickCmdAnchor)
 			a.quickCmdAnchorSet = true
 			if quickCmd.Clicked() {
@@ -912,10 +861,6 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 			} else if a.sessionAction(c, t, "ts-search", iconSearch, "查找（Ctrl Shift F）", false, false).Clicked() {
 				a.quickCmdOpen = false
 				a.openFind()
-			}
-			if a.sessionAction(c, t, "ts-clear", iconEraser, "清屏", false, false).Clicked() {
-				a.quickCmdOpen = false
-				a.clearTerminal(ts)
 			}
 			a.transferSessionAction(c, t)
 		} else {

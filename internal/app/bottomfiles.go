@@ -9,9 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// bottomFilesPane is the FinalShell-style file dock: a full-width breadcrumb
-// bar above a directory tree on the left and the remote file table on the
-// right. A click chooses a row; a double click opens it.
+// bottomFilesPane is the FinalShell-style file dock: a directory tree filling
+// the left side, and on the right a breadcrumb bar above the remote file
+// table. A click chooses a row; a double click opens it.
 func (a *App) bottomFilesPane(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 	a.bottomFileContent(c, t, b)
 }
@@ -27,19 +27,13 @@ func (a *App) bottomFileContent(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 		if over {
 			a.uploadDropHint(c, b)
 		}
-		a.bottomPathBar(c, t, b)
-		if b.remoteFilterOpen {
-			a.remoteFilterBar(c, b)
-		}
-
-		if b.remoteErr != "" {
-			ui.Text(c, shortLabel(b.remoteErr, 100)).FontSize(9).TextColor(colRed).Padding(2, 12)
-		}
-
 		ui.Split(c, &a.fileSplit, func() {
 			a.bottomFileTree(c, t, b)
 		}, func() {
-			a.bottomFileTable(c, t, b)
+			ui.Column(c).FillWidth().FillHeight().Children(func() {
+				a.bottomPathBar(c, t, b)
+				a.bottomFileTable(c, t, b)
+			})
 		}).Grow(1).FillWidth().SplitReset(260)
 	})
 }
@@ -62,7 +56,7 @@ func (a *App) bottomFileTable(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 		a.remoteRootNotice(c)
 		return
 	}
-	ui.Column(c).FillWidth().FillHeight().Background(colTreeBg).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().FillHeight().Background(colTreeBg).Children(func() {
 		wide := a.dockFileTableWide(c)
 		cols := bottomFileColumns()
 		if wide {
@@ -70,7 +64,7 @@ func (a *App) bottomFileTable(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 		}
 		opened := false
 		tableTheme := fileTableTheme(t)
-		tableTheme.FontSize = 11.5
+		tableTheme.FontSize = 11
 		var table ui.Element
 		ui.Themed(c, tableTheme).Grow(1).FillWidth().Background(ui.Transparent).Children(func() {
 			table = ui.Table(c, &b.remoteState, cols, len(b.remoteEntries), func(row, col int) {
@@ -120,7 +114,7 @@ func (a *App) bottomFileTable(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 // remoteRootNotice fills the right pane while the tree's "/" node is
 // selected, so the root listing is not repeated beside the directory tree.
 func (a *App) remoteRootNotice(c *ui.Context) {
-	ui.Column(c).FillWidth().FillHeight().Background(colTreeBg).Center().
+	ui.Column(c).Grow(1).FillWidth().FillHeight().Background(colTreeBg).Center().
 		Padding(24).Children(func() {
 		ui.Text(c, "无内容").FontSize(9.5).TextColor(colMuted2)
 	})
@@ -164,6 +158,28 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			})
 		}
 
+		up := paneIconButton(c, t, "bf-act-up", iconGoUp, "返回上一级")
+		up.Disabled(b.remoteDir == "/")
+		if up.Clicked() {
+			a.navigateRemote(b, path.Dir(b.remoteDir))
+		}
+		if paneIconButton(c, t, "bf-act-refresh", iconRefresh, "刷新").Clicked() {
+			b.loadRemote()
+		}
+
+		filterInput := ui.TextInput(c.Key("bf-filter"), &b.remoteFilter).Width(132).Height(24).
+			FontSize(10).Placeholder("筛选名称…").
+			Background(colPanel).Border(1, colLine).Radius(6).Padding(0, 8).
+			SelectionColor(colCyan.Alpha(0.65))
+		filterInput.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEscape || k.Mods != 0 {
+				return false
+			}
+			b.remoteFilter = ""
+			return true
+		})
+		b.syncFileViews()
+
 		itemCount := fmt.Sprintf("%d 项", len(b.remoteEntries))
 		if b.remoteRootOnly {
 			itemCount = "根目录"
@@ -179,31 +195,13 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 
 		ui.Box(c).Width(1).Height(15).Background(colLine).MarginX(5)
 
-		if paneIconButton(c, t, "bf-act-refresh", iconRefresh, "刷新").Clicked() {
-			b.loadRemote()
-		}
-		filter := paneIconButton(c, t, "bf-act-filter", iconSearch, "筛选文件")
-		if b.remoteFilterOpen || b.remoteFilter != "" {
-			filter.Background(colPanel2)
-		}
-		if filter.Clicked() {
-			b.remoteFilterOpen = !b.remoteFilterOpen
-			if !b.remoteFilterOpen {
-				b.remoteFilter = ""
-			}
-		}
-		up := paneIconButton(c, t, "bf-act-up", iconGoUp, "返回上一级")
-		up.Disabled(b.remoteDir == "/")
-		if up.Clicked() {
-			a.navigateRemote(b, path.Dir(b.remoteDir))
-		}
 		if paneIconButton(c, t, "bf-act-upload", iconUpload, "上传文件").Clicked() {
 			a.uploadViaDialog(b)
 		}
 		if paneIconButton(c, t, "bf-act-download", iconDownload, "下载所选").Clicked() {
 			a.downloadSelected(b)
 		}
-		if paneIconButton(c, t, "bf-act-remote-send", iconSync, "发送到其他服务器").Clicked() {
+		if paneIconButton(c, t, "bf-act-remote-send", iconSend, "发送到其他服务器").Clicked() {
 			a.openRemoteTransferDialog(b)
 		}
 		more := paneIconButton(c, t, "bf-act-more", iconMore, "更多")
@@ -234,45 +232,9 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 	})
 }
 
-// remoteFilterBar narrows the table to names containing the query, without
-// losing the full listing behind it.
-func (a *App) remoteFilterBar(c *ui.Context, b *fileBrowser) {
-	ui.Row(c).Height(30).Shrink(0).Padding(0, 9).Gap(7).AlignItems(ui.Center).
-		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
-		iconEl(c, iconSearch, 12, colMuted2)
-		input := ui.TextInput(c, &b.remoteFilter).Grow(1).Height(22).
-			FontSize(9.8).Placeholder("筛选当前目录（名称）").
-			SelectionColor(colCyan.Alpha(0.65)).AutoFocus()
-		input.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEscape || k.Mods != 0 {
-				return false
-			}
-			b.remoteFilter = ""
-			b.remoteFilterOpen = false
-			return true
-		})
-		// The input has taken this frame's typing: apply it now so the table
-		// that follows shows the new matches.
-		b.syncFileViews()
-		if b.remoteFilter != "" {
-			clear := ui.ButtonBase(c.Key("bf-filter-clear")).Height(20).Padding(0, 6).Radius(4).
-				Center().Tooltip("清除筛选").Label("清除筛选")
-			if clear.Hovered() {
-				clear.Background(colPanel2)
-			}
-			clear.Children(func() {
-				ui.Text(c, "清除").FontSize(8.6).TextColor(colMuted2)
-			})
-			if clear.Clicked() {
-				b.remoteFilter = ""
-			}
-		}
-	})
-}
-
 func (a *App) remotePathField(c *ui.Context, b *fileBrowser) {
-	input := ui.TextInput(c, &b.remotePathInput).Grow(1).Height(22).
-		FontSize(9.8).Placeholder("输入远程路径，回车跳转").
+	input := ui.TextInput(c, &b.remotePathInput).Grow(1).Height(26).Padding(0, 8).
+		FontSize(11.5).Placeholder("输入远程路径，回车跳转").
 		SelectionColor(colCyan.Alpha(0.65)).
 		Bind(&b.remotePathFocus)
 	input.OnTextKey(func(k ui.TextKey) bool {
@@ -361,12 +323,11 @@ func (a *App) bottomFileTree(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 }
 
 func (a *App) treeDirRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string, depth int) {
-	a.dirTreeRow(c, t, b, dir, depth, false)
+	a.dirTreeRow(c, t, b, dir, depth)
 }
 
-// dirTreeRow draws one folder of the dock's tree, for the remote filesystem
-// or, with local set, for this machine's disk.
-func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string, depth int, local bool) {
+// dirTreeRow draws one folder of the dock's remote directory tree.
+func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string, depth int) {
 	kids := b.treeKids[dir]
 	loaded := b.treeLoaded[dir]
 	open := b.treeOpen[dir]
@@ -377,15 +338,7 @@ func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string,
 	if dir == "/" {
 		label = "/"
 	}
-	if local {
-		prefix = "lf"
-		current = b.localDir
-		label = localTreeLabel(dir)
-	}
 	active := current == dir
-	if local {
-		active = strings.EqualFold(current, dir)
-	}
 	hasKids := !loaded || len(kids) > 0
 
 	ui.Row(c).FillWidth().Height(29).Gap(1).AlignItems(ui.Center).Children(func() {
@@ -423,13 +376,11 @@ func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string,
 		} else if row.Hovered() {
 			row.Background(t.SurfaceHover)
 		}
-		if !local {
-			if paths := row.DroppedFiles(); len(paths) > 0 {
-				a.uploadPathsTo(b, paths, dir)
-			}
-			if row.FileDragOver() {
-				row.Background(colCyan.Alpha(0.16)).Border(1, colCyan.Alpha(0.45))
-			}
+		if paths := row.DroppedFiles(); len(paths) > 0 {
+			a.uploadPathsTo(b, paths, dir)
+		}
+		if row.FileDragOver() {
+			row.Background(colCyan.Alpha(0.16)).Border(1, colCyan.Alpha(0.45))
 		}
 		row.Children(func() {
 			iconEl(c, iconFolder, 17, condColor(active, colCyan, colMuted))
@@ -437,11 +388,7 @@ func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string,
 				TextColor(condColor(active, colText, colText2)).NoWrap()
 		})
 		if row.Clicked() {
-			if local {
-				a.navigateLocal(b, dir)
-			} else {
-				a.navigateRemote(b, dir)
-			}
+			a.navigateRemote(b, dir)
 		}
 	})
 
@@ -451,7 +398,7 @@ func (a *App) dirTreeRow(c *ui.Context, t *ui.Theme, b *fileBrowser, dir string,
 				Padding(1, 8, 2, float32(depth)*15+28).NoWrap()
 		}
 		for _, kid := range kids {
-			a.dirTreeRow(c, t, b, kid, depth+1, local)
+			a.dirTreeRow(c, t, b, kid, depth+1)
 		}
 	}
 }

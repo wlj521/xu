@@ -174,7 +174,7 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.settingsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(dlgW).Height(dlgH).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				ui.Column(c).Width(220).FillHeight().Padding(24, 18, 20, 18).
@@ -548,7 +548,6 @@ func (a *App) settingsScheme(c *ui.Context, t *ui.Theme) {
 			if ghostAction(c, t, "scheme-reload", "重新加载", iconRefresh).Clicked() {
 				a.reloadSchemes()
 				a.applyTermSettings()
-				a.status = "配色列表已重新加载"
 			}
 		})
 	})
@@ -702,11 +701,6 @@ func (a *App) applyScheme(name string) {
 	}
 	a.settings.TerminalScheme = name
 	a.applyTermSettings()
-	if name == "" {
-		a.status = "已恢复默认配色"
-	} else {
-		a.status = "配色已切换为 " + name
-	}
 }
 
 func (a *App) openThemeFolder() {
@@ -872,7 +866,6 @@ func (a *App) settingsAbout(c *ui.Context, t *ui.Theme) {
 func (a *App) settingsShortcuts(c *ui.Context, t *ui.Theme) {
 	pairs := [][2]string{
 		{"新建连接", "Ctrl N"},
-		{"本地终端", "Ctrl T"},
 		{"新建标签页", "Ctrl Alt T"},
 		{"连接管理器", "Ctrl Alt C"},
 		{"终端查找", "Ctrl Shift F"},

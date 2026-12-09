@@ -80,7 +80,6 @@ type termSession struct {
 	client       *ssh.Client
 	profile      sshx.Profile
 	profileID    int64
-	local        bool
 	exited       bool
 	closing      bool
 	reconnecting bool

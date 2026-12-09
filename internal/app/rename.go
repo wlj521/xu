@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -12,16 +11,12 @@ import (
 
 func (a *App) promptRename(b *fileBrowser, remote bool) {
 	var f os.FileInfo
-	if remote {
-		f = selectedEntry(b.remoteEntries, b.remoteSel)
-	} else {
-		f = selectedEntry(b.localEntries, b.localSel)
-	}
+	f = selectedEntry(b.remoteEntries, b.remoteSel)
 	if f == nil {
 		a.fileErr = "请先选择一个文件或文件夹"
 		return
 	}
-	if remote && b.client == nil {
+	if b.client == nil {
 		a.fileErr = "SSH 连接不可用"
 		return
 	}
@@ -66,7 +61,7 @@ func (a *App) renameModal(c *ui.Context, t *ui.Theme) {
 	panel := ui.DialogBase(c, &a.renameOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 460)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			a.renameHeader(c)
 			a.renameBody(c)
@@ -102,10 +97,7 @@ func (a *App) renameHeader(c *ui.Context) {
 
 func (a *App) renameBody(c *ui.Context) {
 	b := a.renameBrowser
-	dir := b.localDir
-	if a.renameRemote {
-		dir = b.remoteDir
-	}
+	dir := b.remoteDir
 
 	ui.Column(c).Padding(16, 18).Gap(10).Children(func() {
 		ui.Column(c).Gap(3).Children(func() {
@@ -167,36 +159,23 @@ func (a *App) submitRename() {
 	}
 
 	var err error
-	if a.renameRemote {
-		if b.client == nil {
-			err = fmt.Errorf("SSH 连接不可用")
-		} else {
-			target := path.Join(b.remoteDir, name)
-			// OpenSSH's sftp-server renames over an existing file without a
-			// prompt, so refuse the rename here instead of losing that file.
-			if _, statErr := b.client.Lstat(target); statErr == nil {
-				a.renameErr = "目标名称已存在，请换一个名称"
-				return
-			}
-			err = b.client.Rename(path.Join(b.remoteDir, a.renameOld), target)
-		}
+	if b.client == nil {
+		err = fmt.Errorf("SSH 连接不可用")
 	} else {
-		err = os.Rename(
-			filepath.Join(b.localDir, a.renameOld),
-			filepath.Join(b.localDir, name),
-		)
+		target := path.Join(b.remoteDir, name)
+		// OpenSSH's sftp-server renames over an existing file without a
+		// prompt, so refuse the rename here instead of losing that file.
+		if _, statErr := b.client.Lstat(target); statErr == nil {
+			a.renameErr = "目标名称已存在，请换一个名称"
+			return
+		}
+		err = b.client.Rename(path.Join(b.remoteDir, a.renameOld), target)
 	}
 	if err != nil {
 		a.renameErr = "重命名失败: " + err.Error()
 		return
 	}
 
-	oldName, remote := a.renameOld, a.renameRemote
 	a.closeRename()
-	if remote {
-		b.loadRemote()
-	} else {
-		b.loadLocal()
-	}
-	a.status = fmt.Sprintf("已重命名：%s → %s", oldName, name)
+	b.loadRemote()
 }

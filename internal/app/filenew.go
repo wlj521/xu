@@ -3,7 +3,6 @@ package app
 import (
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -17,7 +16,7 @@ func (a *App) promptNewFile(b *fileBrowser, remote bool) { a.openNewEntry(b, rem
 func (a *App) promptMkdir(b *fileBrowser, remote bool) { a.openNewEntry(b, remote, true) }
 
 func (a *App) openNewEntry(b *fileBrowser, remote, dir bool) {
-	if remote && b.client == nil {
+	if b.client == nil {
 		a.fileErr = "SSH 连接不可用"
 		return
 	}
@@ -57,7 +56,7 @@ func (a *App) newEntryModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.newEntryOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 460)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			a.newEntryHeader(c)
 			a.newEntryBody(c)
@@ -89,10 +88,7 @@ func (a *App) newEntryHeader(c *ui.Context) {
 }
 
 func (a *App) newEntryBody(c *ui.Context) {
-	dir := a.newEntryBrowser.localDir
-	if a.newEntryRemote {
-		dir = a.newEntryBrowser.remoteDir
-	}
+	dir := a.newEntryBrowser.remoteDir
 
 	ui.Column(c).Padding(16, 18).Gap(10).Children(func() {
 		ui.Text(c, "位于 "+shortenMiddle(dir, 56)).FontSize(9.5).
@@ -145,31 +141,18 @@ func (a *App) submitNewEntry() {
 	}
 
 	var err error
-	if a.newEntryRemote {
-		if b.client == nil {
-			a.newEntryErr = "SSH 连接不可用"
-			return
-		}
-		target := path.Join(b.remoteDir, name)
-		if a.newEntryDir {
-			err = b.client.Mkdir(target)
-		} else {
-			var f interface{ Close() error }
-			f, err = b.client.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
-			if err == nil {
-				err = f.Close()
-			}
-		}
+	if b.client == nil {
+		a.newEntryErr = "SSH 连接不可用"
+		return
+	}
+	target := path.Join(b.remoteDir, name)
+	if a.newEntryDir {
+		err = b.client.Mkdir(target)
 	} else {
-		target := filepath.Join(b.localDir, name)
-		if a.newEntryDir {
-			err = os.Mkdir(target, 0o755)
-		} else {
-			var f *os.File
-			f, err = os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-			if err == nil {
-				err = f.Close()
-			}
+		var f interface{ Close() error }
+		f, err = b.client.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+		if err == nil {
+			err = f.Close()
 		}
 	}
 	if err != nil {
@@ -177,16 +160,6 @@ func (a *App) submitNewEntry() {
 		return
 	}
 
-	isDir, remote := a.newEntryDir, a.newEntryRemote
 	a.closeNewEntry()
-	if isDir {
-		a.status = "已新建文件夹 " + name
-	} else {
-		a.status = "已新建文件 " + name
-	}
-	if remote {
-		b.loadRemote()
-	} else {
-		b.loadLocal()
-	}
+	b.loadRemote()
 }

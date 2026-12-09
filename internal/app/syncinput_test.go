@@ -37,7 +37,7 @@ func TestSyncInputBytes(t *testing.T) {
 func TestSyncInputBroadcastsToSelectedSSHOnly(t *testing.T) {
 	a := New()
 	a.stop()
-	var sourceGot, targetGot, localGot []byte
+	var sourceGot, targetGot []byte
 	source := &termSession{
 		ID: 1, Title: "alpha",
 		writeInput: func(p []byte) { sourceGot = append(sourceGot, p...) },
@@ -46,15 +46,11 @@ func TestSyncInputBroadcastsToSelectedSSHOnly(t *testing.T) {
 		ID: 2, Title: "beta",
 		writeInput: func(p []byte) { targetGot = append(targetGot, p...) },
 	}
-	local := &termSession{
-		ID: 3, Title: "local", local: true,
-		writeInput: func(p []byte) { localGot = append(localGot, p...) },
-	}
-	a.terms = []*termSession{source, target, local}
+	a.terms = []*termSession{source, target}
 	a.syncTabs()
 	a.activeTerm = 0
 	a.syncInputEnabled = true
-	a.syncInputIDs = map[int64]bool{1: true, 2: true, 3: true}
+	a.syncInputIDs = map[int64]bool{1: true, 2: true}
 
 	a.onTerminalInput(source, ui.InputEvent{Kind: ui.InputText, Text: "echo hi"})
 	a.onTerminalInput(source, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter})
@@ -64,10 +60,6 @@ func TestSyncInputBroadcastsToSelectedSSHOnly(t *testing.T) {
 	if string(targetGot) != "echo hi\r" {
 		t.Fatalf("target received %q", targetGot)
 	}
-	if string(localGot) != "" {
-		t.Fatalf("local terminal received mirrored input: %q", localGot)
-	}
-
 	a.activeTerm = 1
 	a.onTerminalInput(source, ui.InputEvent{Kind: ui.InputText, Text: "ignored"})
 	if string(targetGot) != "echo hi\r" {

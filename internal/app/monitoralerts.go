@@ -273,7 +273,7 @@ func (a *App) syncMonitorConnectionAlerts() {
 	}
 	present := make(map[int64]bool, len(a.terms))
 	for _, ts := range a.terms {
-		if ts == nil || ts.local {
+		if ts == nil {
 			continue
 		}
 		present[ts.ID] = true

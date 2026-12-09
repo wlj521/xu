@@ -14,9 +14,9 @@ import (
 )
 
 func (a *App) shellInspector(c *ui.Context, t *ui.Theme) {
-	// The same surface as the terminal pane, so the monitor reads as part of
-	// the workspace; the outlined sections provide the structure.
-	ui.Column(c).Width(monitorWidth(c)).FillHeight().Background(colTermBg).
+	// The panel surface, one shade apart from the terminal pane, with a
+	// hairline on the right so the sidebar never bleeds into the workspace.
+	ui.Column(c).Width(monitorWidth(c)).FillHeight().Background(colPanelTop).
 		BorderWidth(0, 0, 0, 1).BorderColor(colLine).Children(func() {
 		a.inspectorMonitorHead(c, t)
 		a.inspectorContent(c, t)
@@ -26,13 +26,8 @@ func (a *App) shellInspector(c *ui.Context, t *ui.Theme) {
 // toggleMonitor collapses or expands the left-hand server monitor.
 func (a *App) toggleMonitor() {
 	a.monitorCollapsed = !a.monitorCollapsed
-	if a.monitorCollapsed {
-		a.status = "服务器监控已收起"
-	} else {
-		a.status = "服务器监控已展开"
-	}
 	if !a.monitorCollapsed {
-		if ts := a.activeTerminal(); ts != nil && !ts.local {
+		if ts := a.activeTerminal(); ts != nil {
 			a.startMonitorFor(ts, false)
 		}
 	}
@@ -43,69 +38,46 @@ func (a *App) inspectorMonitorHead(c *ui.Context, t *ui.Theme) {
 	live := false
 	sub := "未连接"
 	host := ""
+	username := ""
 	if ts != nil {
-		if ts.local {
-			sub = "本机 · 本地终端"
-		} else {
-			sub = ts.profile.Host
-			host = ts.profile.Host
-			if ms := a.monitors[ts.ID]; ms != nil && len(ms.samples) > 0 {
-				live = true
-			}
+		host = ts.profile.Host
+		username = ts.profile.Username
+		if ms := a.monitors[ts.ID]; ms != nil && len(ms.samples) > 0 {
+			live = true
 		}
 	} else if p, ok := a.activeConnectingProfile(); ok {
-		// The session does not exist yet, but the target is already known.
-		sub = p.Host
 		host = p.Host
+		username = p.Username
+	}
+	if username != "" && host != "" {
+		sub = username + "@" + host
+	} else if host != "" {
+		sub = host
 	}
 
-	// The same surface and height as the tab strip next to it, so the top
-	// chrome reads as one continuous band and both bottom hairlines meet.
-	// The title is gone: the address already says which server this
-	// monitor belongs to.
-	ui.Row(c).Height(tabStripHeight).Shrink(0).Padding(0, 9).Gap(7).AlignItems(ui.Center).
+	// Same height as the tab strip next to it, so the two hairlines meet.
+	ui.Row(c).Height(tabStripHeight).Shrink(0).Padding(0, 12).Gap(7).AlignItems(ui.Center).
 		Background(colPanelTop).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
-		if host != "" {
-			// The server's address stays visible even when no metrics arrive
-			// yet, and one click copies it.
-			copyBtn := ui.ButtonBase(c.Key("inspector-copy-ip")).
-				Height(23).Padding(0, 7).Radius(6).Gap(6).AlignItems(ui.Center)
-			// A faint accent chip instead of a white pill: it sits on the
-			// panel header without a contrasting plate behind it.
-			copyBtn.Background(colCyan.Alpha(0.07)).Border(1, colCyan.Alpha(0.16))
-			if copyBtn.Hovered() {
-				copyBtn.Background(colCyan.Alpha(0.13))
-				copyBtn.BorderColor(colCyan.Alpha(0.3))
-			}
-			copyBtn.Tooltip("复制 IP 地址").Label("复制 IP 地址 " + host)
-			copyBtn.Children(func() {
-				ui.Text(c, "IP").FontSize(8).FontWeight(650).LetterSpacing(0.4).
-					TextColor(colCyan.Alpha(0.85)).NoWrap()
-				ui.Text(c, shortLabel(host, 20)).FontSize(10).Font("Cascadia Code").
-					TextColor(colText2).NoWrap()
-				iconEl(c, iconCopy, 11, condColor(copyBtn.Hovered(), colCyan, colMuted2))
-			})
-			if copyBtn.Clicked() {
-				c.WriteClipboard(host)
-				a.status = "已复制 IP：" + host
-			}
-		} else {
-			ui.Text(c, sub).FontSize(9.2).Font("Cascadia Code").
-				TextColor(colMuted2).NoWrap()
-		}
-
-		if live {
-			ui.Box(c).Height(16).Padding(0, 5).Radius(8).Background(colGreen.Alpha(0.11)).
-				Center().Children(func() {
-				ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-					statusDot(c, colGreen, 4)
-					ui.Text(c, "LIVE").FontSize(7.5).Font("Cascadia Code").LetterSpacing(0.6).
-						TextColor(colGreen)
+		ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Text(c, shortLabel(sub, 26)).FontSize(11).Font("Cascadia Code").TextColor(colText2).NoWrap()
+			if host != "" {
+				copyBtn := ui.ButtonBase(c.Key("inspector-copy-ip")).Size(20, 20).Radius(5).Center().
+					Tooltip("复制 IP 地址").Label("复制 IP 地址 " + host)
+				copyBtn.Children(func() {
+					iconEl(c, iconCopy, 11, condColor(copyBtn.Hovered(), colText, colMuted2))
 				})
+				if copyBtn.Clicked() {
+					c.WriteClipboard(host)
+					a.status = "已复制 IP：" + host
+				}
+			}
+		})
+		if live {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				statusDot(c, colGreen, 6)
+				ui.Text(c, "LIVE").FontSize(8.5).FontWeight(700).LetterSpacing(0.6).TextColor(colGreen)
 			})
 		}
-
-		ui.Text(c, "").Grow(1)
 		overview := ui.ButtonBase(c.Key("inspector-overview")).Size(24, 24).Radius(6).Center().
 			Tooltip("服务器总览与告警").Label("服务器总览")
 		if overview.Hovered() {
@@ -132,7 +104,7 @@ func (a *App) inspectorMonitorHead(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) inspectorRail(c *ui.Context, t *ui.Theme) {
-	ui.Column(c).Width(44).FillHeight().Background(colTermBg).
+	ui.Column(c).Width(44).FillHeight().Background(colPanelTop).
 		BorderWidth(0, 0, 0, 1).BorderColor(colLine).Padding(8, 5).Gap(2).
 		AlignItems(ui.Center).Children(func() {
 		expand := ui.ButtonBase(c.Key("inspector-expand")).Size(28, 28).Radius(7).Center().
@@ -177,19 +149,6 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 		})
 		return
 	}
-	if ts.local {
-		ui.Column(c).Grow(1).Fill().Center().Gap(8).Padding(20).Children(func() {
-			iconEl(c, iconTerm, 24, colMuted2)
-			ui.Text(c, "本地终端").FontSize(11.5).FontWeight(600).TextColor(colText2)
-			ui.Text(c, "本地会话没有可采集的远程指标。\n打开一个 SSH 连接即可查看 CPU、内存、磁盘与网络。").
-				FontSize(9.5).TextColor(colMuted).TextAlign(ui.Center).LineHeight(1.7)
-			if ghostAction(c, t, "inspector-manage", "连接管理", iconConnections).Clicked() {
-				a.openConnectionManager()
-			}
-		})
-		return
-	}
-
 	ms := a.monitors[ts.ID]
 	if ms == nil || len(ms.samples) == 0 {
 		if ms != nil && ms.err != "" {
@@ -214,20 +173,21 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 		profileName = p.Name
 	}
 
-	ui.Scroll(c).Grow(1).Padding(9).Children(func() {
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+	ui.Scroll(c).Grow(1).Padding(0).Children(func() {
+		ui.Column(c).Gap(0).Children(func() {
+			ui.Row(c).Padding(12, 14, 4, 14).Gap(8).AlignItems(ui.Stretch).Children(func() {
 				// CPU takes the accent; memory keeps the violet of the monitor
 				// page, so the two tiles read apart at a glance.
 				a.inspectorStatCard(c, "CPU 使用率", latest.CPU, colCyan,
 					fmt.Sprintf("%d 核", max(1, latest.CPUs)))
-				a.inspectorStatCard(c, "内存", percent(latest.MemUsed, latest.MemTotal), colViolet,
+				a.inspectorStatCard(c, "内存", percent(latest.MemUsed, latest.MemTotal), colCyan,
 					fmt.Sprintf("%s / %s", humanSize(int64(latest.MemUsed)), humanSize(int64(latest.MemTotal))))
 			})
 
 			if latest.SwapTotal > 0 {
 				a.inspectorSwapCard(c, latest)
 			}
+			hairline(c)
 
 			recent := recentSamples(ms.samples)
 
@@ -236,38 +196,27 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 				a.inspectorNetHead(c, t, ts, iface, latest)
 				rx, tx := netRates(latest, iface)
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").FontSize(10).FontWeight(600).
-						Font("Cascadia Code").TextColor(colGreen).NoWrap()
-					ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").FontSize(10).FontWeight(600).
+					ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").FontSize(10.5).FontWeight(650).
+						Font("Cascadia Code").TextColor(colCyan).NoWrap()
+					ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").FontSize(10.5).FontWeight(650).
 						Font("Cascadia Code").TextColor(colBlue).NoWrap()
 					ui.Text(c, "").Grow(1)
 				})
 				a.inspectorNetFlow(c, t, recent, iface)
-				ui.Row(c).Children(func() {
-					ui.Text(c, "-60s").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
-					ui.Text(c, "").Grow(1)
-					ui.Text(c, "now").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
-				})
-			})
-
-			inspectorCard(c, t, func() {
 				peak := 0.0
 				for _, s := range recent {
 					peak = max(peak, s.LatencyMs)
 				}
-				meta := "SSH RTT · —"
-				if latest.LatencyMs > 0 {
-					meta = fmt.Sprintf("SSH RTT · %.0f ms", latest.LatencyMs)
+				ui.Row(c).Padding(8, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "延迟").FontSize(10.5).TextColor(colMuted).NoWrap()
+					ui.Box(c).Grow(1).Height(20).Children(func() {
+						a.inspectorLatency(c, t, recent)
+					})
+					ui.Text(c, fmt.Sprintf("%.0f ms", latest.LatencyMs)).FontSize(10.5).FontWeight(600).
+						Font("Cascadia Code").TextColor(colText2).NoWrap()
 					if peak > latest.LatencyMs+1 {
-						meta += fmt.Sprintf(" · 峰值 %.0f ms", peak)
+						ui.Text(c, fmt.Sprintf("峰值 %.0f", peak)).FontSize(9).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 					}
-				}
-				inspectorCardHead(c, t, "延迟 · PING", meta, iconActivity)
-				a.inspectorLatency(c, t, recent)
-				ui.Row(c).Children(func() {
-					ui.Text(c, "-60s").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
-					ui.Text(c, "").Grow(1)
-					ui.Text(c, "now").FontSize(8).Font("Cascadia Code").TextColor(colMuted2)
 				})
 			})
 
@@ -291,8 +240,6 @@ func (a *App) inspectorContent(c *ui.Context, t *ui.Theme) {
 	})
 }
 
-// inspectorStatCard is one CPU/memory tile: the value on the label row and a
-// horizontal bar underneath, which reads faster than a ring at this width.
 func (a *App) inspectorStatCard(c *ui.Context, label string, pct float64, color ui.Color, sub string) {
 	if pct < 0 {
 		pct = 0
@@ -300,15 +247,15 @@ func (a *App) inspectorStatCard(c *ui.Context, label string, pct float64, color 
 	if pct > 100 {
 		pct = 100
 	}
-	ui.Column(c).Grow(1).Padding(9, 10).Border(1, colLine2).Radius(9).Gap(7).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(9.5).TextColor(colMuted).NoWrap()
-			ui.Text(c, "").Grow(1)
-			ui.Text(c, fmt.Sprintf("%.0f%%", pct)).FontSize(14).FontWeight(650).
-				Font("Cascadia Code").TextColor(color).NoWrap()
+	ui.Column(c).Grow(1).Padding(4, 2).Gap(5).Children(func() {
+		ui.Text(c, label).FontSize(10.5).TextColor(colMuted).NoWrap()
+		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf("%.0f", pct)).FontSize(17).FontWeight(700).
+				Font("Cascadia Code").TextColor(colText).NoWrap()
+			ui.Text(c, "%").FontSize(11).FontWeight(600).TextColor(colMuted).NoWrap()
 		})
-		barFill(c, pct/100, color.Mix(colTermBg, 0.35), 6)
-		ui.Text(c, sub).FontSize(8.2).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+		barFill(c, pct/100, color, 4)
+		ui.Text(c, sub).FontSize(9.5).TextColor(colMuted).NoWrap()
 	})
 }
 
@@ -317,8 +264,6 @@ func (a *App) inspectorHead(c *ui.Context, t *ui.Theme) {
 
 	name, sub := "未连接", "选择会话开始"
 	dot := colMuted2
-	avatarIcon := iconServer
-	avatarColor := colMuted2
 	var tags []inspectorTag
 	exited := false
 
@@ -328,17 +273,7 @@ func (a *App) inspectorHead(c *ui.Context, t *ui.Theme) {
 		if exited {
 			dot = colRed
 		}
-		avatarColor = colCyan
-		if ts.local {
-			avatarIcon = iconTerm
-			name = "本地终端"
-			sub = ts.Title
-			tags = append(tags,
-				inspectorTag{"LOCAL", colGreen},
-				inspectorTag{"PowerShell", colBlue},
-				inspectorTag{"本机", colMuted},
-			)
-		} else {
+		{
 			name = shortLabel(ts.Title, 22)
 			if p := a.profileForTerm(ts); p != nil && p.Name != "" {
 				name = shortLabel(p.Name, 22)
@@ -366,9 +301,6 @@ func (a *App) inspectorHead(c *ui.Context, t *ui.Theme) {
 	ui.Column(c).Padding(16, 16, 12, 16).Gap(11).
 		BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
 		ui.Row(c).Gap(11).AlignItems(ui.Center).Children(func() {
-			avatar := ui.Box(c).Width(40).Height(40).Radius(11).
-				Background(avatarColor.Alpha(0.09)).Border(1, avatarColor.Alpha(0.2)).Center()
-			avatar.Children(func() { iconEl(c, avatarIcon, 18, avatarColor) })
 
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
@@ -403,12 +335,8 @@ func (a *App) inspectorTabs(c *ui.Context, t *ui.Theme) {
 		for i, label := range labels {
 			i, label := i, label
 			active := a.inspectorTab == i
-			btn := ui.ButtonBase(c.Key(fmt.Sprintf("ins-tab-%d", i))).Height(30).Grow(1).Radius(8).Center()
-			if active {
-				btn.Background(colPanel2).Border(1, colLine2)
-			} else if btn.Hovered() {
-				btn.Background(t.SurfaceHover)
-			}
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("ins-tab-%d", i))).Height(42).Grow(1).Radius(0).Center()
+			btn = styleTabUnderline(btn, active)
 			btn.Children(func() {
 				ui.Text(c, label).FontSize(11).FontWeight(condWeight(active, 600, 500)).
 					TextColor(condColor(active, colText, colMuted)).NoWrap()
@@ -448,42 +376,6 @@ func (a *App) inspectorServer(c *ui.Context, t *ui.Theme) {
 		return
 	}
 
-	if ts.local {
-		switch a.inspectorTab {
-		case 1, 2:
-			inspectorNotice(c, t, "本地终端没有远程进程和磁盘数据", "连接一台 SSH 服务器后自动采集")
-		default:
-			ui.Scroll(c).Grow(1).Padding(9).Children(func() {
-				ui.Column(c).Gap(8).Children(func() {
-					inspectorCard(c, t, func() {
-						inspectorCardHead(c, t, "本地终端", "LOCAL")
-						inspectorKV(c, t, "程序", ts.Title)
-						inspectorKV(c, t, "类型", "本地 Shell")
-						inspectorKV(c, t, "工作目录", shortLabel(terminalDir(ts), 26))
-						inspectorKVMono(c, t, "编码", "UTF-8")
-					})
-					inspectorCard(c, t, func() {
-						inspectorCardHead(c, t, "远程功能", "")
-						inspectorKV(c, t, "SFTP 文件", "需要 SSH 连接")
-						inspectorKV(c, t, "服务器监控", "需要 SSH 连接")
-						inspectorKV(c, t, "端口转发", "需要 SSH 连接")
-					})
-					inspectorCard(c, t, func() {
-						inspectorCardHead(c, t, "提示", "")
-						ui.Text(c, "点击顶部的「新建连接」接入服务器，左侧栏会显示实时 CPU、内存、网络、进程和磁盘。").
-							FontSize(10.5).TextColor(colMuted).LineHeight(1.55)
-					})
-					inspectorCard(c, t, func() {
-						inspectorCardHead(c, t, "快捷键", "")
-						inspectorKVMono(c, t, "新建连接", "Ctrl  N")
-						inspectorKVMono(c, t, "文件管理", "Ctrl  Shift  O")
-					})
-				})
-			})
-		}
-		return
-	}
-
 	ms := a.monitors[ts.ID]
 	var latest monitorx.Sample
 	hasSample := ms != nil && len(ms.samples) > 0
@@ -498,8 +390,8 @@ func (a *App) inspectorServer(c *ui.Context, t *ui.Theme) {
 		}
 	}
 
-	ui.Scroll(c).Grow(1).Padding(9).Children(func() {
-		ui.Column(c).Gap(8).Children(func() {
+	ui.Scroll(c).Grow(1).Padding(0).Children(func() {
+		ui.Column(c).Gap(0).Children(func() {
 			switch a.inspectorTab {
 			case 1:
 				inspectorProcesses(c, t, latest)
@@ -544,7 +436,7 @@ func (a *App) inspectorServer(c *ui.Context, t *ui.Theme) {
 				inspectorCard(c, t, func() {
 					inspectorCardHeadLive(c, t, "网络")
 					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "↓ "+humanSize(int64(latest.RxRate))+"/s").FontSize(10).Font("Cascadia Code").TextColor(colGreen)
+						ui.Text(c, "↓ "+humanSize(int64(latest.RxRate))+"/s").FontSize(10).Font("Cascadia Code").TextColor(colCyan)
 						ui.Text(c, "↑ "+humanSize(int64(latest.TxRate))+"/s").FontSize(10).Font("Cascadia Code").TextColor(colCyan)
 						ui.Text(c, "").Grow(1)
 						ui.Text(c, "live").FontSize(9).TextColor(colMuted2)
@@ -605,15 +497,12 @@ func inspectorNotice(c *ui.Context, t *ui.Theme, title, sub string) {
 // inspectorCard is a flat section of the monitor: the panel's surface shows
 // through, and a hairline outline keeps the sections apart without a plate.
 func inspectorCard(c *ui.Context, t *ui.Theme, build func()) {
-	ui.Column(c).Padding(8, 10).Border(1, colLine2).Radius(9).Gap(7).Children(build)
+	ui.Column(c).Padding(12, 14).BorderWidth(0, 0, 1, 0).BorderColor(colLine).Gap(7).Children(build)
 }
 
 func inspectorCardHead(c *ui.Context, t *ui.Theme, title, meta string, icons ...*ui.SVG) {
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		if len(icons) > 0 && icons[0] != nil {
-			iconEl(c, icons[0], 10, colMuted2)
-		}
-		ui.Text(c, title).FontSize(8.4).FontWeight(700).LetterSpacing(1.0).TextColor(colMuted)
+		ui.Text(c, title).FontSize(11).FontWeight(600).LetterSpacing(0.4).TextColor(colMuted)
 		ui.Text(c, "").Grow(1)
 		if meta != "" {
 			ui.Text(c, meta).FontSize(8).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
@@ -623,7 +512,7 @@ func inspectorCardHead(c *ui.Context, t *ui.Theme, title, meta string, icons ...
 
 func inspectorCardHeadLive(c *ui.Context, t *ui.Theme, title string) {
 	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(8.4).FontWeight(700).LetterSpacing(1.0).TextColor(colMuted)
+		ui.Text(c, title).FontSize(11).FontWeight(600).LetterSpacing(0.4).TextColor(colMuted)
 		ui.Text(c, "").Grow(1)
 		statusDot(c, colGreen, 4)
 		ui.Text(c, "LIVE").FontSize(8).Font("Cascadia Code").LetterSpacing(0.6).TextColor(colGreen)
@@ -759,8 +648,7 @@ func netSeries(samples []monitorx.Sample, iface string) ([]float64, []float64) {
 // the aggregate by default, or one interface's counters.
 func (a *App) inspectorNetHead(c *ui.Context, t *ui.Theme, ts *termSession, iface string, s monitorx.Sample) {
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		iconEl(c, iconActivity, 10, colMuted2)
-		ui.Text(c, "网络 · NET").FontSize(8.4).FontWeight(700).LetterSpacing(1.0).
+		ui.Text(c, "网络 · NET").FontSize(11).FontWeight(600).LetterSpacing(0.4).
 			TextColor(colMuted).NoWrap()
 		ui.Text(c, "").Grow(1)
 
@@ -792,19 +680,13 @@ func (a *App) inspectorNetHead(c *ui.Context, t *ui.Theme, ts *termSession, ifac
 			}
 		})
 
-		ui.Text(c, "60s").FontSize(8).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+		ui.Text(c, "近 60 秒").FontSize(9.5).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
 	})
 }
 
-// inspectorNetFlow draws one minute of traffic mirrored around a centre
-// line: download above it, upload below, as soft gradient hills. Direction
-// reads from position, and quiet traffic still leaves a visible ribbon
-// where paired bars collapsed into specks.
 func (a *App) inspectorNetFlow(c *ui.Context, t *ui.Theme, samples []monitorx.Sample, iface string) {
 	if len(samples) < 2 {
-		// Hold the chart's height while the first samples arrive, so the card
-		// does not grow under the pointer a second after it appears.
-		ui.Box(c).Height(80).FillWidth().Center().Children(func() {
+		ui.Box(c).Height(64).FillWidth().Center().Children(func() {
 			ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
 		})
 		return
@@ -830,39 +712,27 @@ func (a *App) inspectorNetFlow(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 		rx[i] = float32(rxVals[i] / maxRate)
 		tx[i] = float32(txVals[i] / maxRate)
 	}
-	// The upload area fills between its curve and the centre line, which is
-	// the top of the lower half: a flat 1 is that line's fraction.
-	ceiling := make([]float32, len(xs))
-	for i := range ceiling {
-		ceiling[i] = 1
-	}
 
 	chart.Plot(c, chart.Axes{}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
-			mid := r.Y + r.H/2
-			up := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H / 2}
-			down := ui.Rect{X: r.X, Y: mid, W: r.W, H: r.H / 2}
-
-			p.FillPathGradient(chart.Area(up, xs, nil, rx, chart.CurveMonotone), ui.LinearGradient{
-				From: colGreen.Alpha(0.3), To: colGreen.Alpha(0.02), Angle: 180,
+			p.FillPathGradient(chart.Area(r, xs, nil, rx, chart.CurveMonotone), ui.LinearGradient{
+				From: colCyan.Alpha(0.28), To: colCyan.Alpha(0.02), Angle: 180,
 			})
-			p.FillPathGradient(chart.Area(down, xs, tx, ceiling, chart.CurveMonotone), ui.LinearGradient{
-				From: colBlue.Alpha(0.02), To: colBlue.Alpha(0.3), Angle: 180,
-			})
-			p.StrokePath(chart.Line(up, xs, rx, chart.CurveMonotone), 1.5, colGreen)
-			p.StrokePath(chart.Line(down, xs, tx, chart.CurveMonotone), 1.5, colBlue)
-			p.Line(r.X, mid, r.X+r.W, mid, 1, colLine2)
-
-			// The latest reading stays visible as a dot on each side.
+			p.StrokePath(chart.Line(r, xs, rx, chart.CurveMonotone), 1.5, colCyan)
+			for i := 0; i+1 < len(xs); i++ {
+				x1 := r.X + xs[i]*r.W
+				x2 := r.X + xs[i+1]*r.W
+				y1 := chart.Y(r, tx[i])
+				y2 := chart.Y(r, tx[i+1])
+				p.Line(x1+(x2-x1)*0.12, y1+(y2-y1)*0.12, x1+(x2-x1)*0.52, y1+(y2-y1)*0.52, 1, colMuted2)
+			}
 			last := len(xs) - 1
 			lx := r.X + xs[last]*r.W
-			p.Fill(ui.Rect{X: lx - 2, Y: chart.Y(up, rx[last]) - 2, W: 4, H: 4}, colGreen, 2)
-			p.Fill(ui.Rect{X: lx - 2, Y: chart.Y(down, tx[last]) - 2, W: 4, H: 4}, colBlue, 2)
+			p.Fill(ui.Rect{X: lx - 2, Y: chart.Y(r, rx[last]) - 2, W: 4, H: 4}, colCyan, 2)
 		})
-	}).Height(80).Gap(2)
+	}).Height(64).Gap(2)
 }
 
-// inspectorLatency draws the SSH round trip over the last minute.
 func (a *App) inspectorLatency(c *ui.Context, t *ui.Theme, samples []monitorx.Sample) {
 	first := 0.0
 	maxMs := 0.0
@@ -878,10 +748,8 @@ func (a *App) inspectorLatency(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 		seen++
 	}
 	if seen < 2 || len(samples) < 2 {
-		// Keep the card the same height as with a chart, for the same reason
-		// as the network card's placeholder.
-		ui.Box(c).Height(32).FillWidth().Center().Children(func() {
-			ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
+		ui.Box(c).Height(20).FillWidth().Center().Children(func() {
+			ui.Text(c, "采集中…").FontSize(9.5).TextColor(colMuted2)
 		})
 		return
 	}
@@ -899,10 +767,6 @@ func (a *App) inspectorLatency(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 
 	chart.Plot(c, chart.Axes{}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
-			for _, frac := range []float32{0.25, 0.5, 0.75} {
-				yy := r.Y + r.H*frac
-				p.Line(r.X, yy, r.X+r.W, yy, 1, colLine)
-			}
 			xs := make([]float32, len(samples))
 			ys := make([]float32, len(samples))
 			for i := range samples {
@@ -911,7 +775,7 @@ func (a *App) inspectorLatency(c *ui.Context, t *ui.Theme, samples []monitorx.Sa
 			}
 			p.StrokePath(chart.Line(r, xs, ys, chart.CurveMonotone), 1.4, colCyan)
 		})
-	}).Height(32).Gap(2)
+	}).Height(20).Gap(2)
 }
 
 func (a *App) inspectorSpark(c *ui.Context, t *ui.Theme, samples []monitorx.Sample) {
@@ -953,19 +817,19 @@ func (a *App) inspectorSpark(c *ui.Context, t *ui.Theme, samples []monitorx.Samp
 	}).Height(64).Gap(2)
 }
 
-// inspectorSwapCard shows swap use as the third resource row, separate from
-// the CPU/memory tiles so it can be hidden when the server has no swap.
 func (a *App) inspectorSwapCard(c *ui.Context, s monitorx.Sample) {
 	pct := percent(s.SwapUsed, s.SwapTotal)
-	ui.Column(c).FillWidth().Padding(7, 10).Border(1, colLine2).Radius(9).Gap(5).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "交换").FontSize(9.5).TextColor(colMuted).NoWrap()
-			ui.Text(c, "").Grow(1)
-			ui.Text(c, fmt.Sprintf("%.0f%% · %s / %s", pct,
-				humanSize(int64(s.SwapUsed)), humanSize(int64(s.SwapTotal)))).
-				FontSize(8.2).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+	ui.Row(c).FillWidth().Padding(6, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Width(44).Shrink(0).Children(func() {
+			ui.Text(c, "交换").FontSize(10.5).TextColor(colMuted).NoWrap()
 		})
-		barFill(c, pct/100, colAmber.Mix(colTermBg, 0.3), 5)
+		barFill(c, pct/100, colAmber, 4)
+		ui.Column(c).Gap(0).AlignItems(ui.End).Children(func() {
+			ui.Text(c, fmt.Sprintf("%.0f%%", pct)).FontSize(10.5).FontWeight(600).
+				Font("Cascadia Code").TextColor(colText2).NoWrap()
+			ui.Text(c, fmt.Sprintf("%s / %s", humanSize(int64(s.SwapUsed)), humanSize(int64(s.SwapTotal)))).
+				FontSize(8.5).Font("Cascadia Code").TextColor(colMuted2).NoWrap()
+		})
 	})
 }
 

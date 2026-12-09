@@ -24,14 +24,11 @@ func (a *App) syncInputSelected(id int64) bool {
 
 func (a *App) setSyncInputEnabled(on bool) {
 	if !on {
-		if a.syncInputEnabled {
-			a.status = "同步输入已关闭"
-		}
 		a.syncInputEnabled = false
 		return
 	}
 	ts := a.activeTerminal()
-	if ts == nil || ts.local || ts.exited {
+	if ts == nil || ts.exited {
 		a.status = "请先打开一个已连接的 SSH 标签"
 		return
 	}
@@ -41,7 +38,6 @@ func (a *App) setSyncInputEnabled(on bool) {
 		return
 	}
 	a.syncInputEnabled = true
-	a.status = fmt.Sprintf("同步输入已启用 · %d 个 SSH 标签", a.syncInputCount())
 }
 
 func (a *App) toggleSyncInputSession(id int64) {
@@ -58,7 +54,7 @@ func (a *App) toggleSyncInputSession(id int64) {
 		delete(a.syncInputIDs, id)
 	} else {
 		ts := a.termSessionByID(id)
-		if ts == nil || ts.local || ts.exited {
+		if ts == nil || ts.exited {
 			return
 		}
 		a.syncInputIDs[id] = true
@@ -78,7 +74,7 @@ func (a *App) pruneSyncInputSessions() {
 	changed := false
 	for id := range a.syncInputIDs {
 		ts := a.termSessionByID(id)
-		if ts == nil || ts.local || ts.exited {
+		if ts == nil || ts.exited {
 			delete(a.syncInputIDs, id)
 			changed = true
 		}
@@ -103,7 +99,7 @@ func (a *App) syncInputActiveChanged() {
 		return
 	}
 	ts := a.activeTerminal()
-	if ts == nil || ts.local || ts.exited {
+	if ts == nil || ts.exited {
 		a.normalizeSyncInput()
 		return
 	}
@@ -125,7 +121,7 @@ func (a *App) syncInputMenu(m *ui.Menu) {
 
 	candidates := 0
 	for i, tab := range a.tabs {
-		if tab.kind != tabTerminal || tab.term == nil || tab.term.local {
+		if tab.kind != tabTerminal || tab.term == nil {
 			continue
 		}
 		candidates++
@@ -146,7 +142,7 @@ func (a *App) syncInputMenu(m *ui.Menu) {
 	m.Separator()
 	if m.Item("全选 SSH 标签").Chosen() {
 		for _, tab := range a.tabs {
-			if tab.kind == tabTerminal && tab.term != nil && !tab.term.local && !tab.term.exited {
+			if tab.kind == tabTerminal && tab.term != nil && !tab.term.exited {
 				a.syncInputIDs[tab.term.ID] = true
 			}
 		}
@@ -155,12 +151,11 @@ func (a *App) syncInputMenu(m *ui.Menu) {
 	if m.Item("清空选择").Chosen() {
 		a.syncInputEnabled = false
 		a.syncInputIDs = make(map[int64]bool)
-		a.status = "同步输入选择已清空"
 	}
 }
 
 func (a *App) onTerminalInput(source *termSession, ev ui.InputEvent) {
-	if !a.syncInputEnabled || source == nil || source.local || source.exited ||
+	if !a.syncInputEnabled || source == nil || source.exited ||
 		!a.syncInputSelected(source.ID) {
 		return
 	}
@@ -177,7 +172,7 @@ func (a *App) onTerminalInput(source *termSession, ev ui.InputEvent) {
 			continue
 		}
 		target := a.termSessionByID(id)
-		if target == nil || target.local || target.exited || target.writeInput == nil {
+		if target == nil || target.exited || target.writeInput == nil {
 			continue
 		}
 		target.writeInput(data)
@@ -338,13 +333,13 @@ func (a *App) syncInputBanner(c *ui.Context, t *ui.Theme) {
 	}
 	count := a.syncInputCount()
 	message := fmt.Sprintf("同步输入已启用：键盘、粘贴和特殊键会发送到选中的 %d 个 SSH 标签", count)
-	if active := a.activeTerminal(); active == nil || active.local {
+	if active := a.activeTerminal(); active == nil {
 		message = fmt.Sprintf("同步输入已启用：切换到同步组内的 %d 个 SSH 标签后生效", count)
 	}
 	ui.Row(c).Height(30).Shrink(0).Padding(0, 12).Gap(7).AlignItems(ui.Center).
 		Background(colAmber.Alpha(0.1)).BorderWidth(0, 0, 1, 0).
 		BorderColor(colAmber.Alpha(0.24)).Children(func() {
-		iconEl(c, iconSync, 12, colAmber)
+		iconEl(c, iconKeyboard, 12, colAmber)
 		ui.Text(c, message).FontSize(9).TextColor(colAmber).NoWrap()
 		ui.Text(c, "").Grow(1)
 		ui.Text(c, "请确保所有标签处于相同交互状态").FontSize(8.5).TextColor(colMuted2).NoWrap()

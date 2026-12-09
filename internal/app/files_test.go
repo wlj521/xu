@@ -192,11 +192,11 @@ func TestFileToolbarUpNavigatesToParent(t *testing.T) {
 	if !ok {
 		t.Fatalf("refresh button missing; texts = %q", tt.Texts())
 	}
-	if refresh.X > up.X {
-		t.Fatalf("refresh button at %.1f is not before up at %.1f", refresh.X, up.X)
+	if up.X > refresh.X {
+		t.Fatalf("up button at %.1f is not before refresh at %.1f", up.X, refresh.X)
 	}
-	if count.X > refresh.X {
-		t.Fatalf("item count at %.1f is not before refresh at %.1f", count.X, refresh.X)
+	if refresh.X > count.X {
+		t.Fatalf("refresh button at %.1f is not before item count at %.1f", refresh.X, count.X)
 	}
 	if _, ok := tt.Find("新建文件夹"); ok {
 		t.Fatalf("new folder action must not be in the toolbar; texts = %q", tt.Texts())
@@ -584,22 +584,24 @@ func TestSortEntries(t *testing.T) {
 	}
 }
 
-// newEntryApp lays out a local file dock so the create dialog can be driven
+// newEntryApp lays out a remote file dock so the create dialog can be driven
 // through the real view.
 func newEntryApp(t *testing.T, dir string) (*App, *fileBrowser, *ui.Tester) {
 	t.Helper()
 	a := New()
 	a.stop()
-	a.terms = []*termSession{{ID: 1, Title: "PowerShell 7", local: true}}
+	a.terms = []*termSession{{ID: 1, Title: "root@test"}}
 	a.syncTabs()
 	a.bottomFiles = true
 
-	b := newFileBrowser(1, nil, dir, "")
-	b.localMode = true
-	if err := b.setLocalDir(dir); err != nil {
-		t.Fatalf("list %s: %v", dir, err)
+	client := newTestSFTP(t, dir)
+	if err := os.MkdirAll(filepath.Join(dir, "work"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	b.revealLocalTreePath(dir)
+	b := newFileBrowser(1, client, dir, "/")
+	b.remoteRootOnly = false
+	b.remoteDir = "work"
+	b.loadRemote()
 	a.browsers[1] = b
 
 	tt := ui.NewTester(a.View, 1440, 900)
@@ -607,13 +609,13 @@ func newEntryApp(t *testing.T, dir string) (*App, *fileBrowser, *ui.Tester) {
 	return a, b, tt
 }
 
-func TestNewFileDialogCreatesLocalFile(t *testing.T) {
+func TestNewFileDialogCreatesRemoteFile(t *testing.T) {
 	dir := t.TempDir()
 	a, b, tt := newEntryApp(t, dir)
 
-	a.promptNewFile(b, false)
+	a.promptNewFile(b, true)
 	tt.Frame()
-	for _, want := range []string{"新建文件", "本机磁盘", "取消", "创建"} {
+	for _, want := range []string{"新建文件", "远端 · SFTP", "取消", "创建"} {
 		if !tt.HasText(want) {
 			t.Fatalf("new file dialog is missing %q; texts = %q", want, tt.Texts())
 		}
@@ -632,16 +634,16 @@ func TestNewFileDialogCreatesLocalFile(t *testing.T) {
 	if a.newEntryOpen {
 		t.Fatal("the dialog stayed open after creating the file")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "notes.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "work", "notes.txt")); err != nil {
 		t.Fatalf("new file not created: %v", err)
 	}
 }
 
-func TestNewFolderDialogCreatesLocalFolder(t *testing.T) {
+func TestNewFolderDialogCreatesRemoteFolder(t *testing.T) {
 	dir := t.TempDir()
 	a, b, tt := newEntryApp(t, dir)
 
-	a.promptMkdir(b, false)
+	a.promptMkdir(b, true)
 	tt.Frame()
 	if !tt.HasText("新建文件夹") {
 		t.Fatalf("new folder dialog missing its title; texts = %q", tt.Texts())
@@ -654,7 +656,7 @@ func TestNewFolderDialogCreatesLocalFolder(t *testing.T) {
 	}
 	tt.Frame()
 
-	f, err := os.Stat(filepath.Join(dir, "logs"))
+	f, err := os.Stat(filepath.Join(dir, "work", "logs"))
 	if err != nil || !f.IsDir() {
 		t.Fatalf("new folder not created: %v", err)
 	}
@@ -664,7 +666,7 @@ func TestNewEntryDialogRejectsBadName(t *testing.T) {
 	dir := t.TempDir()
 	a, b, tt := newEntryApp(t, dir)
 
-	a.promptNewFile(b, false)
+	a.promptNewFile(b, true)
 	tt.Frame()
 	tt.Type("bad/name")
 	tt.Frame()
@@ -681,18 +683,21 @@ func TestNewEntryDialogRejectsBadName(t *testing.T) {
 	}
 }
 
-func TestRenameDialogRenamesLocalFile(t *testing.T) {
+func TestRenameDialogRenamesRemoteFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "old.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "work", "old.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a, b, tt := newEntryApp(t, dir)
-	b.loadLocal()
-	b.localSel = 0
+	b.loadRemote()
+	b.remoteSel = 0
 
-	a.promptRename(b, false)
+	a.promptRename(b, true)
 	tt.Frame()
-	for _, want := range []string{"重命名文件", "本机磁盘", "old.txt", "取消", "重命名"} {
+	for _, want := range []string{"重命名文件", "远端 · SFTP", "old.txt", "取消", "重命名"} {
 		if !tt.HasText(want) {
 			t.Fatalf("rename dialog is missing %q; texts = %q", want, tt.Texts())
 		}
@@ -711,10 +716,10 @@ func TestRenameDialogRenamesLocalFile(t *testing.T) {
 	if a.renameOpen {
 		t.Fatal("the dialog stayed open after renaming")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "new.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "work", "new.txt")); err != nil {
 		t.Fatalf("renamed file missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "old.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "work", "old.txt")); !os.IsNotExist(err) {
 		t.Fatalf("old file still exists or stat failed: %v", err)
 	}
 }
@@ -813,40 +818,6 @@ func TestFolderContextMenuOffersQuickRemove(t *testing.T) {
 		}
 	}
 	t.Fatalf("folder context menu %q missing %q", menu, "快速删除（rm）")
-}
-
-// The local pane keeps the confirmed delete only, so a local folder still has
-// no quick rm.
-func TestQuickRemoveLocalDirectoryRejected(t *testing.T) {
-	a := New()
-	b := newFileBrowser(1, nil, t.TempDir(), "")
-	b.localEntries = []os.FileInfo{fakeInfo{name: "logs", dir: true}}
-	b.localSel = 0
-
-	a.quickRemoveSelected(b, false)
-	if a.fileErr != "快速删除仅支持文件，目录请使用“删除”" {
-		t.Fatalf("quick remove directory error = %q", a.fileErr)
-	}
-}
-
-func TestQuickRemoveLocalFile(t *testing.T) {
-	dir := t.TempDir()
-	name := "old.conf"
-	target := filepath.Join(dir, name)
-	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a := New()
-	b := newFileBrowser(1, nil, dir, "")
-	b.localSel = 0
-
-	a.quickRemoveSelected(b, false)
-	if a.fileErr != "" {
-		t.Fatalf("quick remove: %s", a.fileErr)
-	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("quick remove left the file behind: %v", err)
-	}
 }
 
 func TestSortFileEntries(t *testing.T) {

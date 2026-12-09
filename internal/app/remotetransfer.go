@@ -25,7 +25,7 @@ func (a *App) openRemoteTransferDialog(b *fileBrowser) {
 		return
 	}
 	source := a.termSessionByID(b.termID)
-	if source == nil || source.local || source.exited {
+	if source == nil || source.exited {
 		a.fileErr = "源服务器会话不可用"
 		return
 	}
@@ -51,7 +51,7 @@ func (a *App) remoteTransferTargets(sourceID int64) []remoteTransferTarget {
 	out := make([]remoteTransferTarget, 0, len(a.tabs))
 	for idx, tab := range a.tabs {
 		ts := tab.term
-		if tab.kind != tabTerminal || ts == nil || ts.local || ts.exited || ts.ID == sourceID {
+		if tab.kind != tabTerminal || ts == nil || ts.exited || ts.ID == sourceID {
 			continue
 		}
 		if sourceProfileID != 0 && ts.profileID == sourceProfileID {
@@ -129,7 +129,7 @@ func (a *App) enqueueRemoteTransfer(sourceID, targetID int64, sourcePath, target
 
 func (a *App) submitRemoteTransfer() {
 	source := a.termSessionByID(a.remoteTransferSourceID)
-	if source == nil || source.local || source.exited {
+	if source == nil || source.exited {
 		a.remoteTransferErr = "源服务器会话已关闭"
 		return
 	}
@@ -144,7 +144,6 @@ func (a *App) submitRemoteTransfer() {
 		return
 	}
 	conflict := transferConflictValue(a.remoteTransferConflictChoice)
-	a.status = "已加入远程传输队列"
 	a.enqueueRemoteTransfer(
 		source.ID, target.termID,
 		a.remoteTransferSourcePath, targetDir,
@@ -180,7 +179,7 @@ func (a *App) remoteTransferModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.remoteTransferOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 620)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Height(64).Shrink(0).Padding(0, 18).Gap(10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
@@ -202,7 +201,7 @@ func (a *App) remoteTransferModal(c *ui.Context, t *ui.Theme) {
 				ui.Box(c).FillWidth().Padding(10).Radius(8).Background(colPanelTop).
 					Border(1, colLine).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						iconEl(c, iconSync, 13, colCyan)
+						iconEl(c, iconSend, 13, colCyan)
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
 							ui.Text(c, "源服务器 · "+shortLabel(sourceServer, 58)).FontSize(9.5).
 								FontWeight(600).TextColor(colText).NoWrap()
@@ -261,7 +260,7 @@ func (a *App) remoteTransferModal(c *ui.Context, t *ui.Theme) {
 				if ghostAction(c, t, "remote-transfer-cancel", "取消", nil).Clicked() {
 					a.remoteTransferOpen = false
 				}
-				if primaryAction(c, "remote-transfer-submit", "开始发送", iconSync).
+				if primaryAction(c, "remote-transfer-submit", "开始发送", iconSend).
 					Disabled(len(options) == 0).Clicked() {
 					a.submitRemoteTransfer()
 				}

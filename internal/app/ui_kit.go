@@ -31,6 +31,21 @@ func styleTabPill(b ui.Element, active bool) ui.Element {
 	return b
 }
 
+// styleTabUnderline is the flat tab look: no pill fill, the active tab is
+// marked only by a 2px accent underline in the configured accent color.
+func styleTabUnderline(b ui.Element, active bool) ui.Element {
+	b = b.Background(ui.Transparent).BorderWidth(0, 0, 2, 0)
+	if active {
+		b = b.BorderColor(colCyan)
+	} else {
+		b = b.BorderColor(ui.Transparent)
+		if b.Hovered() {
+			b.Background(colPanel2.Alpha(0.72))
+		}
+	}
+	return b
+}
+
 func primaryAction(c *ui.Context, key, label string, icon *ui.SVG) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 14).Gap(7).
 		Radius(6).AlignItems(ui.Center)
@@ -83,7 +98,13 @@ func accentAction(c *ui.Context, key, label string, icon *ui.SVG) ui.Element {
 }
 
 func quietAction(c *ui.Context, t *ui.Theme, key, label string, icon *ui.SVG, active bool) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, 8).Gap(5).
+	return quietActionH(c, t, key, label, icon, active, 26, 12)
+}
+
+// quietActionH is quietAction at a custom height, for tight strips such as
+// the status bar.
+func quietActionH(c *ui.Context, t *ui.Theme, key, label string, icon *ui.SVG, active bool, height, iconSize float32) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Height(height).Padding(0, 8).Gap(5).
 		Radius(6).AlignItems(ui.Center)
 	if active {
 		b.Background(colPanel2.Alpha(0.9))
@@ -96,7 +117,7 @@ func quietAction(c *ui.Context, t *ui.Theme, key, label string, icon *ui.SVG, ac
 	}
 	b.Children(func() {
 		if icon != nil {
-			iconEl(c, icon, 12, color)
+			iconEl(c, icon, iconSize, color)
 		}
 		ui.Text(c, label).FontSize(10).TextColor(color).NoWrap()
 	})

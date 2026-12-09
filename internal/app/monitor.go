@@ -25,10 +25,6 @@ func (a *App) openMonitor() {
 		a.status = "请先打开一个终端"
 		return
 	}
-	if ts.local {
-		a.monitorCollapsed = false
-		return
-	}
 	if a.finding {
 		a.closeFind()
 	}
@@ -239,8 +235,8 @@ func (a *App) monitorCards(c *ui.Context, t *ui.Theme, s monitorx.Sample) {
 }
 
 func statCard(c *ui.Context, t *ui.Theme, title, value, sub string, accent ui.Color) {
-	ui.Column(c).Grow(1).Padding(14).Background(colPanel).
-		Border(1, colLine).Radius(8).Gap(5).Children(func() {
+	ui.Column(c).Grow(1).Padding(14).
+		Gap(5).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			statusDot(c, accent, 5)
 			ui.Text(c, title).FontSize(10).FontWeight(600).TextColor(colMuted2)
@@ -253,82 +249,82 @@ func statCard(c *ui.Context, t *ui.Theme, title, value, sub string, accent ui.Co
 }
 
 func (a *App) monitorChart(c *ui.Context, t *ui.Theme, title string, samples []monitorx.Sample, yMax float64, value func(monitorx.Sample) float64, color ui.Color, format string) {
-	ui.Column(c).Grow(1).Gap(8).Padding(14).Background(colPanel).
-		Border(1, colLine).Radius(8).Children(func() {
-		latest := 0.0
-		if len(samples) > 0 {
-			latest = value(samples[len(samples)-1])
-		}
+	ui.Column(c).Grow(1).Gap(8).Padding(14).
+		Children(func() {
+			latest := 0.0
+			if len(samples) > 0 {
+				latest = value(samples[len(samples)-1])
+			}
 
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(600)
-			ui.Text(c, fmt.Sprintf(format, latest)).FontSize(18).FontWeight(650).TextColor(color)
-			ui.Text(c, sampleSpanLabel(samples)).FontSize(9.5).TextColor(colMuted2)
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, title).FontSize(12).FontWeight(600)
+				ui.Text(c, fmt.Sprintf(format, latest)).FontSize(18).FontWeight(650).TextColor(color)
+				ui.Text(c, sampleSpanLabel(samples)).FontSize(9.5).TextColor(colMuted2)
+			})
+
+			plotSeries(c, t, samples, yMax, value, color)
 		})
-
-		plotSeries(c, t, samples, yMax, value, color)
-	})
 }
 
 func (a *App) networkChart(c *ui.Context, t *ui.Theme, samples []monitorx.Sample) {
-	ui.Column(c).Grow(1).Gap(8).Padding(14).Background(colPanel).
-		Border(1, colLine).Radius(8).Children(func() {
-		var latest monitorx.Sample
-		if len(samples) > 0 {
-			latest = samples[len(samples)-1]
-		}
+	ui.Column(c).Grow(1).Gap(8).Padding(14).
+		Children(func() {
+			var latest monitorx.Sample
+			if len(samples) > 0 {
+				latest = samples[len(samples)-1]
+			}
 
-		rxColor := colBlue
-		txColor := colGreen
+			rxColor := colBlue
+			txColor := colGreen
 
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "网络").FontSize(12).FontWeight(600)
-			ui.Text(c, fmt.Sprintf("↓ %s/s", humanSize(int64(latest.RxRate)))).FontSize(10.5).Font("Cascadia Code").TextColor(rxColor)
-			ui.Text(c, fmt.Sprintf("↑ %s/s", humanSize(int64(latest.TxRate)))).FontSize(10.5).Font("Cascadia Code").TextColor(txColor)
-		})
-
-		if len(samples) < 2 {
-			ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
-			return
-		}
-
-		maxRate := 1.0
-		for _, s := range samples {
-			maxRate = math.Max(maxRate, s.RxRate)
-			maxRate = math.Max(maxRate, s.TxRate)
-		}
-		maxRate = rateCeiling(maxRate * 1.05)
-
-		from, to := samples[0].At, samples[len(samples)-1].At
-		if !to.After(from) {
-			to = from.Add(time.Second)
-		}
-		x := chart.NewTime(from, to)
-		x.Format = timeAxisFormat(from, to)
-		y := chart.NewLinear(0, maxRate)
-		ticks := rateTicks(maxRate)
-
-		chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(4), Label: monitorAxisLabel(c)}, func(area ui.Element) {
-			area.Draw(func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range ticks {
-					p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, colLine)
-				}
-
-				xs := make([]float32, len(samples))
-				rx := make([]float32, len(samples))
-				tx := make([]float32, len(samples))
-				for i, s := range samples {
-					xs[i] = x.At(s.At)
-					rx[i] = y.At(s.RxRate)
-					tx[i] = y.At(s.TxRate)
-				}
-
-				p.FillPath(chart.Area(r, xs, nil, rx, chart.CurveMonotone), rxColor.Alpha(0.12))
-				p.StrokePath(chart.Line(r, xs, rx, chart.CurveMonotone), 2, rxColor)
-				p.StrokePath(chart.Line(r, xs, tx, chart.CurveMonotone), 2, txColor)
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "网络").FontSize(12).FontWeight(600)
+				ui.Text(c, fmt.Sprintf("↓ %s/s", humanSize(int64(latest.RxRate)))).FontSize(10.5).Font("Cascadia Code").TextColor(rxColor)
+				ui.Text(c, fmt.Sprintf("↑ %s/s", humanSize(int64(latest.TxRate)))).FontSize(10.5).Font("Cascadia Code").TextColor(txColor)
 			})
-		}).Height(170).Gap(6)
-	})
+
+			if len(samples) < 2 {
+				ui.Text(c, "采集中…").FontSize(10).TextColor(colMuted2)
+				return
+			}
+
+			maxRate := 1.0
+			for _, s := range samples {
+				maxRate = math.Max(maxRate, s.RxRate)
+				maxRate = math.Max(maxRate, s.TxRate)
+			}
+			maxRate = rateCeiling(maxRate * 1.05)
+
+			from, to := samples[0].At, samples[len(samples)-1].At
+			if !to.After(from) {
+				to = from.Add(time.Second)
+			}
+			x := chart.NewTime(from, to)
+			x.Format = timeAxisFormat(from, to)
+			y := chart.NewLinear(0, maxRate)
+			ticks := rateTicks(maxRate)
+
+			chart.Plot(c, chart.Axes{Left: ticks, Bottom: x.Ticks(4), Label: monitorAxisLabel(c)}, func(area ui.Element) {
+				area.Draw(func(p *ui.Painter, r ui.Rect) {
+					for _, tick := range ticks {
+						p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, colLine)
+					}
+
+					xs := make([]float32, len(samples))
+					rx := make([]float32, len(samples))
+					tx := make([]float32, len(samples))
+					for i, s := range samples {
+						xs[i] = x.At(s.At)
+						rx[i] = y.At(s.RxRate)
+						tx[i] = y.At(s.TxRate)
+					}
+
+					p.FillPath(chart.Area(r, xs, nil, rx, chart.CurveMonotone), rxColor.Alpha(0.12))
+					p.StrokePath(chart.Line(r, xs, rx, chart.CurveMonotone), 2, rxColor)
+					p.StrokePath(chart.Line(r, xs, tx, chart.CurveMonotone), 2, txColor)
+				})
+			}).Height(170).Gap(6)
+		})
 }
 
 func plotSeries(c *ui.Context, t *ui.Theme, samples []monitorx.Sample, yMax float64, value func(monitorx.Sample) float64, color ui.Color) {

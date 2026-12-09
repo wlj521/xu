@@ -73,25 +73,17 @@ func (dt *deleteTarget) title() string {
 // everything inside it, which needs a warning, a progress line and a way to
 // stop, none of which a message box can show.
 func (a *App) deleteSelected(b *fileBrowser, remote bool) {
-	var files []os.FileInfo
-	if remote {
-		files = selectedRemoteFiles(b)
-	} else {
-		files = selectedLocalFiles(b)
-	}
+	files := selectedRemoteFiles(b)
 	if len(files) == 0 {
 		a.fileErr = "请先选择要删除的文件或文件夹"
 		return
 	}
-	if remote && b.client == nil {
+	if b.client == nil {
 		a.fileErr = "SSH 连接不可用"
 		return
 	}
 
-	dir := b.localDir
-	if remote {
-		dir = b.remoteDir
-	}
+	dir := b.remoteDir
 
 	// One dialog at a time: a delete question replaces a rename in progress.
 	a.closeRename()
@@ -126,22 +118,6 @@ func selectedRemoteFiles(b *fileBrowser) []os.FileInfo {
 		return out
 	}
 	if f := selectedEntry(b.remoteEntries, b.remoteSel); f != nil {
-		return []os.FileInfo{f}
-	}
-	return nil
-}
-
-func selectedLocalFiles(b *fileBrowser) []os.FileInfo {
-	if b.localSelection.Len() > 0 {
-		out := make([]os.FileInfo, 0, b.localSelection.Len())
-		for _, f := range b.localEntries {
-			if b.localSelection.Has(localFileKey(f.Name())) {
-				out = append(out, f)
-			}
-		}
-		return out
-	}
-	if f := selectedEntry(b.localEntries, b.localSel); f != nil {
 		return []os.FileInfo{f}
 	}
 	return nil
@@ -215,11 +191,7 @@ func (a *App) startDelete() {
 			}
 			a.delCancel = nil
 			a.delRunning = false
-			if remote {
-				b.loadRemote()
-			} else {
-				b.loadLocal()
-			}
+			b.loadRemote()
 
 			switch {
 			case err == nil:
@@ -347,7 +319,7 @@ func (a *App) deleteModal(c *ui.Context, t *ui.Theme) {
 	panel := ui.DialogBase(c, &a.delOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 520)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			a.deleteHeader(c, dt)
 			a.deleteBody(c, dt)
@@ -578,10 +550,7 @@ func (r *treeRemover) remove(target string) error {
 	if err := r.ctx.Err(); err != nil {
 		return err
 	}
-	if r.remote {
-		return r.removeRemote(target)
-	}
-	return r.removeLocal(target)
+	return r.removeRemote(target)
 }
 
 func (r *treeRemover) removeRemote(target string) error {
@@ -611,29 +580,6 @@ func (r *treeRemover) removeRemote(target string) error {
 		return nil
 	}
 	if err := r.client.Remove(target); err != nil {
-		return err
-	}
-	r.record(target)
-	return nil
-}
-
-func (r *treeRemover) removeLocal(target string) error {
-	info, err := os.Lstat(target)
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		entries, err := os.ReadDir(target)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			if err := r.remove(filepath.Join(target, e.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	if err := os.Remove(target); err != nil {
 		return err
 	}
 	r.record(target)

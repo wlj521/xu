@@ -9,40 +9,53 @@ import (
 
 const statusToastID = "xu.app.status"
 
-// syncStatusToast keeps the one current status in one toast. Updating the same
-// ID replaces an earlier progress message, so a completed action cannot leave
-// "正在删除…" stacked above "已删除".
 func (a *App) syncStatusToast(c *ui.Context) {
-	if a.status == a.lastStatusShown {
-		return
-	}
-	previous := a.lastStatusShown
-	a.lastStatusShown = a.status
-	if a.status == "" {
-		if previous != "" {
-			c.CloseToast(statusToastID)
+	if a.status != a.lastStatusShown {
+		previous := a.lastStatusShown
+		a.lastStatusShown = a.status
+		switch {
+		case a.status == "":
+			if previous != "" {
+				c.CloseToast(statusToastID)
+			}
+		default:
+			c.AddToast(ui.Toast{
+				ID:      statusToastID,
+				Title:   a.status,
+				Type:    statusToastType(a.status),
+				Timeout: 2 * time.Second,
+			})
 		}
-		return
 	}
-
-	timeout := 4 * time.Second
-	if statusIsOngoing(a.status) {
-		// Give progress longer than a result, but never let a stale progress
-		// message become permanent if its completion callback is lost.
-		timeout = 8 * time.Second
+	a.syncErrorToast(c, "xu.app.fileerr", &a.lastFileErrShown, a.fileErr)
+	remoteErr := ""
+	if ts := a.activeTerminal(); ts != nil {
+		if b := a.browsers[ts.ID]; b != nil {
+			remoteErr = b.remoteErr
+		}
 	}
-	c.AddToast(ui.Toast{
-		ID:      statusToastID,
-		Title:   a.status,
-		Type:    statusToastType(a.status),
-		Timeout: timeout,
-	})
+	a.syncErrorToast(c, "xu.app.remoteerr", &a.lastRemoteErrShown, remoteErr)
 }
 
-func statusIsOngoing(status string) bool {
-	return strings.HasPrefix(status, "正在") ||
-		strings.Contains(status, "请稍候") ||
-		strings.HasSuffix(status, "…")
+// syncErrorToast mirrors a persistent inline error field into the same
+// top-center toast channel as status, so prompts have exactly one home.
+// The field itself is untouched: callers and tests keep reading it.
+func (a *App) syncErrorToast(c *ui.Context, id string, last *string, msg string) {
+	if msg == *last {
+		return
+	}
+	previous := *last
+	*last = msg
+	switch {
+	case msg == "":
+		if previous != "" {
+			c.CloseToast(id)
+		}
+	case msg == a.status || msg == a.lastStatusShown:
+		// The status toast already shows this exact text.
+	default:
+		c.AddToast(ui.Toast{ID: id, Title: msg, Type: "error", Timeout: 2 * time.Second})
+	}
 }
 
 func statusToastType(status string) string {
@@ -60,30 +73,46 @@ func statusToastType(status string) string {
 	}
 }
 
-// toastViewport keeps transient feedback in the bottom-right corner, away
-// from menus and the file list, and gives it the app's panel styling instead
-// of the framework's centered inverse toast.
 func (a *App) toastViewport(c *ui.Context) {
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(12, 16, 16, 16).AlignItems(ui.End).Gap(8)
+		// Top-right, below the title bar (32) and tab strip (36); drop
+		// below either 30px banner under the tab strip so the toast never
+		// covers a banner button.
+		top := float32(78)
+		if a.syncInputEnabled {
+			top += 30
+		}
+		if ts := a.activeTerminal(); ts != nil {
+			if _, ok := a.latestActiveMonitorAlertForTerm(ts.ID); ok {
+				top += 30
+			}
+		}
+		viewport.Padding(top, 16, 12, 16).Justify(ui.Start).AlignItems(ui.End).Gap(8)
 		for _, item := range toasts {
 			tone := colCyan
+			ico := iconActivity
 			switch item.Type {
 			case "error":
 				tone = colRed
+				ico = iconAlert
 			case "success":
 				tone = colGreen
+				ico = iconCheck
 			case "warning":
 				tone = colAmber
+				ico = iconAlert
 			}
 
 			toast := ui.ToastBase(c, item)
-			toast.Root.Row().AlignItems(ui.Center).Gap(10).MaxWidth(420).
-				Padding(10, 12).Radius(8).Background(colPanel2).Border(1, colLine).
-				Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
-				ui.Box(c).Width(4).Height(18).Radius(2).Background(tone)
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, item.Title).FontSize(10.5).FontWeight(600).
+			toast.Root.Row().PassThrough().AlignItems(ui.Center).Gap(8).MaxWidth(440).
+				Padding(7, 12).Radius(10).Background(colPanel2).Border(1, colLine2).
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
+				ui.Box(c).Size(20, 20).Radius(6).Background(tone.Alpha(0.14)).
+					Border(1, tone.Alpha(0.3)).Center().Children(func() {
+					iconEl(c, ico, 11.5, tone)
+				})
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, item.Title).FontSize(11).FontWeight(600).
 						TextColor(colText).LineHeight(1.35)
 					if item.Description != "" {
 						ui.Text(c, item.Description).FontSize(9.5).TextColor(colMuted).
@@ -91,8 +120,8 @@ func (a *App) toastViewport(c *ui.Context) {
 					}
 				})
 				if item.Action != "" {
-					action := toast.ActionButton().Padding(5, 8).Radius(5).
-						Background(colPanel).TextColor(colCyan)
+					action := toast.ActionButton().Padding(5, 9).Radius(6).
+						Background(colPanel).Border(1, colLine).TextColor(colCyan)
 					action.Children(func() {
 						ui.Text(c, item.Action).FontSize(9.5).FontWeight(650)
 					})

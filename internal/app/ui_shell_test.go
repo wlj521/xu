@@ -191,7 +191,7 @@ func TestClosingLastTabShowsWelcome(t *testing.T) {
 	if len(a.tabs) != 0 || a.activeTerm != -1 {
 		t.Fatalf("tabs=%d activeTerm=%d", len(a.tabs), a.activeTerm)
 	}
-	if !tt.HasText("还没有打开的会话") {
+	if !tt.HasText("连接服务器") {
 		t.Fatalf("welcome page missing; texts = %q", tt.Texts())
 	}
 }

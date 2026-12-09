@@ -34,7 +34,7 @@ func (a *App) searchModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.searchOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(560).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(13).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Height(48).Shrink(0).Padding(0, 15).Gap(9).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {

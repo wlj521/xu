@@ -121,6 +121,8 @@ type App struct {
 	connectErr          string
 	status              string
 	lastStatusShown     string
+	lastFileErrShown    string
+	lastRemoteErrShown  string
 	connectCancel       context.CancelFunc
 
 	// The in-flight connect is shown on a connecting tab (connTabID) or in
@@ -487,7 +489,6 @@ func (a *App) View(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyT) {
 		a.openQuickTab()
-		a.status = "从快速连接中选择服务器"
 	}
 	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyC) {
 		a.openConnectionManager()
@@ -508,13 +509,19 @@ func (a *App) View(c *ui.Context) {
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
 		a.titleBar(c, t, bar)
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			if a.monitorCollapsed {
-				a.inspectorRail(c, t)
-			} else {
-				a.shellInspector(c, t)
+			// The welcome launcher is full-width: the monitor column only
+			// appears once there is a session (or a connecting/quick tab).
+			welcome := len(a.terms) == 0 && !a.quickTabActive() && !a.connectingTabActive()
+			if !welcome {
+				if a.monitorCollapsed {
+					a.inspectorRail(c, t)
+				} else {
+					a.shellInspector(c, t)
+				}
 			}
 			a.shellMain(c, t)
 		})
+		a.statusBar(c, t)
 		if a.quickCmdOpen && a.quickCmdAnchorSet {
 			a.quickCommandPopover(c, t)
 		}
@@ -607,17 +614,6 @@ func (a *App) terminal(c *ui.Context) {
 
 	ts := a.terms[a.activeTerm]
 	t := c.Theme()
-
-	if ts.local && ts.exited {
-		ui.Row(c).Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "本地终端已退出").TextColor(ui.RGB(245, 158, 11))
-			if ui.Button(c, "新开本地终端").Clicked() {
-				a.OpenLocalTerminal()
-			}
-		})
-		terminalView(c, ts, true)
-		return
-	}
 
 	if !a.finding && a.lastSearch != "" {
 		if ts.Term != nil {
@@ -1194,7 +1190,6 @@ func (a *App) saveProfileForm() {
 	a.connectErr = ""
 	a.keyPassphrase = ""
 	a.formOpen = false
-	a.status = "已保存连接 " + prof.Name
 }
 
 func (a *App) deleteProfile() {
@@ -1336,7 +1331,6 @@ func (a *App) closeTermSession(ts *termSession) {
 	if len(a.terms) == 0 {
 		a.activeTerm = -1
 		a.activeTab = 0
-		a.status = "没有打开的会话，点 + 快速连接"
 	}
 }
 
@@ -1346,13 +1340,9 @@ func (a *App) Menu() *mygo.Menu {
 			{Label: "新建连接", Accelerator: "CmdOrCtrl+N", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 				win.Update(func() { a.openConnectForm() })
 			}},
-			{Label: "本地终端", Accelerator: "CmdOrCtrl+T", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
-				win.Update(func() { a.OpenLocalTerminal() })
-			}},
 			{Label: "新建标签页", Accelerator: "CmdOrCtrl+Alt+T", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 				win.Update(func() {
 					a.openQuickTab()
-					a.status = "从快速连接中选择服务器"
 				})
 			}},
 			{Label: "连接管理器", Accelerator: "CmdOrCtrl+Alt+C", Click: func(_ *mygo.MenuItem, win *mygo.Window) {

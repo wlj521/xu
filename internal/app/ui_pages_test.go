@@ -183,6 +183,8 @@ func TestFilePathBarShowsServerPath(t *testing.T) {
 
 func TestMonitorCollapseButton(t *testing.T) {
 	a := New()
+	a.terms = []*termSession{{ID: 1, Title: "alpha"}}
+	a.syncTabs()
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()
 	if err := tt.Click("收起监控"); err != nil {

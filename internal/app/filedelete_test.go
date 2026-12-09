@@ -26,58 +26,16 @@ func writeTree(t *testing.T, dir string) {
 	}
 }
 
-// TestRemoveTreeLocalFolderWithChildren is the regression for "删除文件夹不能
-// 删除": a folder that still holds something used to come back as a failure
-// instead of being removed.
-func TestRemoveTreeLocalFolderWithChildren(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "admin.old-20261111-152628")
-	writeTree(t, target)
-
-	var seen int
-	removed, err := removeTree(context.Background(), false, nil, target, func(n int, _ string) { seen = n })
-	if err != nil {
-		t.Fatalf("removeTree: %v", err)
-	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("folder still there: %v", err)
-	}
-	// Four files and three folders: the target itself, sub and sub/deep.
-	if removed != 7 {
-		t.Fatalf("removed %d entries, want 7", removed)
-	}
-	if seen == 0 {
-		t.Fatalf("progress never reported a count")
-	}
-}
-
-func TestRemoveTreeLocalFile(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(target, []byte("hi"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	removed, err := removeTree(context.Background(), false, nil, target, nil)
-	if err != nil {
-		t.Fatalf("removeTree: %v", err)
-	}
-	if removed != 1 {
-		t.Fatalf("removed %d entries, want 1", removed)
-	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("file still there: %v", err)
-	}
-}
-
 func TestRemoveTreeStopsWhenCancelled(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "proj")
 	writeTree(t, target)
+	client := newTestSFTP(t, dir)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := removeTree(ctx, false, nil, target, nil); !errors.Is(err, context.Canceled) {
+	if _, err := removeTree(ctx, true, client, "proj", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled removeTree error = %v, want context.Canceled", err)
 	}
 	if _, err := os.Stat(target); err != nil {
@@ -202,78 +160,6 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
-// TestDeleteDialogAsksInAppLook pins the delete confirmation to the app's own
-// dialog: a native message box cannot warn about a folder's contents, show
-// progress or offer a way to stop.
-func TestDeleteDialogAsksInAppLook(t *testing.T) {
-	dir := t.TempDir()
-	folder := filepath.Join(dir, "admin.old-20261111-152628")
-	writeTree(t, folder)
-
-	a := New()
-	a.stop()
-	a.terms = []*termSession{{ID: 1, Title: "PowerShell 7", local: true}}
-	a.syncTabs()
-	a.bottomFiles = true
-
-	b := newFileBrowser(1, nil, dir, "")
-	b.localMode = true
-	if err := b.setLocalDir(dir); err != nil {
-		t.Fatalf("list %s: %v", dir, err)
-	}
-	b.revealLocalTreePath(dir)
-	a.browsers[1] = b
-	for i, f := range b.localEntries {
-		if f.Name() == "admin.old-20261111-152628" {
-			b.localSel = i
-		}
-	}
-	if b.localSel < 0 {
-		t.Fatalf("folder not selected; entries = %q", localNames(b))
-	}
-
-	tt := ui.NewTester(a.View, 1440, 900)
-	tt.Frame()
-
-	a.deleteSelected(b, false)
-	tt.Frame()
-
-	for _, want := range []string{
-		"删除文件夹", "本机磁盘", "admin.old-20261111-152628",
-		"文件夹及其中的全部内容都会被删除。",
-		"此操作不可撤销", "取消", "删除",
-	} {
-		if !tt.HasText(want) {
-			t.Fatalf("delete dialog is missing %q; texts = %q", want, tt.Texts())
-		}
-	}
-
-	// A failure is explained in the dialog, and offers another try.
-	a.delErr = `sftp: "Permission denied" (SSH_FX_PERMISSION_DENIED)`
-	tt.Frame()
-	for _, want := range []string{"删除失败", "sftp: \"Permission denied\" (SSH_FX_PERMISSION_DENIED)", "关闭", "重试"} {
-		if !tt.HasText(want) {
-			t.Fatalf("failed delete is missing %q; texts = %q", want, tt.Texts())
-		}
-	}
-	a.delErr = ""
-	tt.Frame()
-
-	if err := clickText(tt, "取消"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.delOpen {
-		t.Fatalf("cancel left the dialog open")
-	}
-	if tt.HasText("删除文件夹") || tt.HasText("此操作不可撤销") {
-		t.Fatalf("the delete dialog is still drawn; texts = %q", tt.Texts())
-	}
-	if _, err := os.Stat(folder); err != nil {
-		t.Fatalf("cancel removed the folder: %v", err)
-	}
-}
-
 func TestDeleteDialogShowsRemoteTarget(t *testing.T) {
 	a, b, tt := newRemoteDockApp(t)
 	b.client = newTestSFTP(t, t.TempDir())
@@ -300,29 +186,29 @@ func TestDeleteDialogShowsRemoteTarget(t *testing.T) {
 func TestDeleteSelectedUsesMultiSelection(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"alpha", "beta"} {
-		writeTree(t, filepath.Join(dir, name))
+		writeTree(t, filepath.Join(dir, "sub", name))
 	}
-	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "sub", "keep.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	a := New()
 	a.stop()
-	a.terms = []*termSession{{ID: 1, Title: "PowerShell 7", local: true}}
+	a.terms = []*termSession{{ID: 1, Title: "root@test"}}
 	a.syncTabs()
 	a.bottomFiles = true
 
-	b := newFileBrowser(1, nil, dir, "")
-	b.localMode = true
-	if err := b.setLocalDir(dir); err != nil {
-		t.Fatalf("list %s: %v", dir, err)
-	}
+	client := newTestSFTP(t, dir)
+	b := newFileBrowser(1, client, dir, "/")
+	b.remoteRootOnly = false
+	b.remoteDir = "sub"
+	b.loadRemote()
 	a.browsers[1] = b
-	b.localSelection.Add(localFileKey("alpha"))
-	b.localSelection.Add(localFileKey("beta"))
-	b.localSel = -1
+	b.remoteSelection.Add(remoteFileKey("alpha"))
+	b.remoteSelection.Add(remoteFileKey("beta"))
+	b.remoteSel = -1
 
-	a.deleteSelected(b, false)
+	a.deleteSelected(b, true)
 	dt := a.delTarget
 	if dt == nil || dt.count() != 2 || !dt.hasDir() {
 		t.Fatalf("delete target = %+v, want two folders", dt)
@@ -335,7 +221,7 @@ func TestDeleteSelectedUsesMultiSelection(t *testing.T) {
 	tt.Frame()
 	for _, want := range []string{
 		"删除 2 个项目", "2 个项目", "alpha", "beta",
-		"位于 " + shortenMiddle(dir, 58),
+		"位于 " + shortenMiddle("sub", 58),
 		"文件夹及其中的全部内容都会被删除。",
 	} {
 		if !tt.HasText(want) {
@@ -343,20 +229,21 @@ func TestDeleteSelectedUsesMultiSelection(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"alpha", "beta"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "sub", name)); err != nil {
 			t.Fatalf("dialog removed %s before confirmation: %v", name, err)
 		}
 	}
 }
 
-func TestRemoveTargetsDeletesBatchAndSkipsMissing(t *testing.T) {
+func TestRemoveTargetsRemoteBatchSkipsMissing(t *testing.T) {
 	dir := t.TempDir()
 	alpha := filepath.Join(dir, "alpha")
 	beta := filepath.Join(dir, "beta")
 	writeTree(t, alpha)
 	writeTree(t, beta)
+	client := newTestSFTP(t, dir)
 
-	removed, failed, err := removeTargets(context.Background(), false, nil, []string{alpha, beta}, nil)
+	removed, failed, err := removeTargets(context.Background(), true, client, []string{"alpha", "beta"}, nil)
 	if err != nil || failed != "" {
 		t.Fatalf("removeTargets failed=%q err=%v", failed, err)
 	}
@@ -371,7 +258,7 @@ func TestRemoveTargetsDeletesBatchAndSkipsMissing(t *testing.T) {
 
 	// A retry after the first batch already deleted both targets must not
 	// fail on the missing entries.
-	removed, failed, err = removeTargets(context.Background(), false, nil, []string{alpha, beta}, nil)
+	removed, failed, err = removeTargets(context.Background(), true, client, []string{"alpha", "beta"}, nil)
 	if err != nil || failed != "" || removed != 0 {
 		t.Fatalf("retry removed=%d failed=%q err=%v", removed, failed, err)
 	}
@@ -393,15 +280,6 @@ func TestRemoveTargetsRemoteBatch(t *testing.T) {
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatalf("remote batch left entries: %v %v", entries, err)
 	}
-}
-
-// localNames lists the local entries, for failure messages.
-func localNames(b *fileBrowser) []string {
-	names := make([]string, 0, len(b.localEntries))
-	for _, f := range b.localEntries {
-		names = append(names, f.Name())
-	}
-	return names
 }
 
 func TestDeleteStartWithoutTarget(t *testing.T) {

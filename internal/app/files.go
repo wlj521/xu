@@ -27,30 +27,8 @@ type fileBrowser struct {
 	ssh        *ssh.Client
 	client     *sftp.Client
 	remoteHome string
-	// localMode marks a browser that browses this machine's disk (a local
-	// terminal). Its tree and paths use the local filesystem; client is nil.
-	localMode bool
 
-	localDir       string
-	localPathInput string
-	localPathEdit  bool
-	localPathPick  bool
-	localPathWait  bool
-	localPathFocus ui.Handle
-	// localAll is the directory as read; localEntries is what the table
-	// shows after the name filter. localSort is the column the table's
-	// header writes as the user clicks it.
-	localAll           []os.FileInfo
-	localEntries       []os.FileInfo
-	localSel           int
-	localErr           string
-	localState         ui.ListState
-	localSelection     ui.Selection[string]
-	localFilter        string
-	localFilterOpen    bool
-	localFilterApplied string
-	localSort          ui.SortOrder
-	localSortApplied   ui.SortOrder
+	localDir string
 
 	remoteDir       string
 	remotePathInput string
@@ -69,7 +47,6 @@ type fileBrowser struct {
 	remoteState         ui.ListState
 	remoteSelection     ui.Selection[string]
 	remoteFilter        string
-	remoteFilterOpen    bool
 	remoteFilterApplied string
 	remoteSort          ui.SortOrder
 	remoteSortApplied   ui.SortOrder
@@ -94,7 +71,6 @@ func newFileBrowser(termID int64, client *sftp.Client, localDir, remoteHome stri
 		termID:     termID,
 		client:     client,
 		remoteHome: remoteHome,
-		localSel:   -1,
 		remoteSel:  -1,
 		treeOpen:   map[string]bool{"/": true},
 		treeKids:   map[string][]string{},
@@ -102,32 +78,20 @@ func newFileBrowser(termID int64, client *sftp.Client, localDir, remoteHome stri
 		treeErr:    map[string]string{},
 	}
 
-	b.localSort = ui.SortOrder{Column: "name"}
 	b.remoteSort = ui.SortOrder{Column: "name"}
-	b.localSortApplied = b.localSort
 	b.remoteSortApplied = b.remoteSort
-	b.localState.Sort = &b.localSort
 	b.remoteState.Sort = &b.remoteSort
 
-	b.localState.Selected = &b.localSel
 	b.remoteState.Selected = &b.remoteSel
-	b.localState.Key = func(i int) any { return localFileKey(entryAt(b.localEntries, i)) }
 	b.remoteState.Key = func(i int) any { return remoteFileKey(entryAt(b.remoteEntries, i)) }
-	b.localState.Selection = &b.localSelection
 	b.remoteState.Selection = &b.remoteSelection
-	b.localState.Label = func(i int) string { return entryAt(b.localEntries, i) }
 	b.remoteState.Label = func(i int) string { return entryAt(b.remoteEntries, i) }
 	// Keep the quiet accent wash on chosen rows even while the terminal has
 	// the keyboard focus; v0.11 otherwise turns an unfocused table's choice
 	// gray.
-	b.localState.SelectionColor = colAccentSoft
 	b.remoteState.SelectionColor = colAccentSoft
-	b.localState.SelectionTextColor = colText
 	b.remoteState.SelectionTextColor = colText
 
-	if err := b.setLocalDir(localDir); err != nil {
-		b.localErr = err.Error()
-	}
 	// The remote pane always starts somewhere explicit, so a browser can be
 	// inspected (and its breadcrumb rendered) before its first listing.
 	if remoteHome == "" {
@@ -144,23 +108,6 @@ func newFileBrowser(termID int64, client *sftp.Client, localDir, remoteHome stri
 		b.loadTreeDir("/")
 		b.revealTreePath(remoteHome)
 	}
-	return b
-}
-
-// ensureLocalBrowser returns a local-only browser for local terminals. It has
-// no SFTP client, so only localPane may render it.
-func (a *App) ensureLocalBrowser(ts *termSession) *fileBrowser {
-	if b := a.browsers[ts.ID]; b != nil {
-		return b
-	}
-	localDir, err := os.UserHomeDir()
-	if err != nil || localDir == "" {
-		localDir = "."
-	}
-	b := newFileBrowser(ts.ID, nil, localDir, "")
-	b.localMode = true
-	b.revealLocalTreePath(localDir)
-	a.browsers[ts.ID] = b
 	return b
 }
 
@@ -184,10 +131,6 @@ func (a *App) openFiles() {
 	ts := a.activeTerminal()
 	if ts == nil {
 		a.status = "请先连接一台 SSH 服务器"
-		return
-	}
-	if ts.local {
-		a.status = "本地终端不提供文件面板"
 		return
 	}
 	a.setDockTab(dockFiles)
@@ -223,26 +166,6 @@ func (a *App) ensureFileBrowser(ts *termSession) (*fileBrowser, error) {
 	return b, nil
 }
 
-// localPane is the local terminal's file dock. It mirrors the remote dock
-// (breadcrumb bar, directory tree, same table) so the two look the same.
-func (a *App) localPane(c *ui.Context, b *fileBrowser, t *ui.Theme) {
-	b.syncFileViews()
-	ui.Column(c).FillWidth().FillHeight().Children(func() {
-		a.localPathBar(c, t, b)
-		if b.localFilterOpen {
-			a.localFilterBar(c, b)
-		}
-		if b.localErr != "" {
-			ui.Text(c, shortLabel(b.localErr, 100)).FontSize(9).TextColor(colRed).Padding(2, 12)
-		}
-		ui.Split(c, &a.fileSplit, func() {
-			a.localFileTree(c, t, b)
-		}, func() {
-			a.localFileTable(c, t, b)
-		}).Grow(1).FillWidth().SplitReset(260)
-	})
-}
-
 func paneIconButton(c *ui.Context, t *ui.Theme, key string, icon *ui.SVG, tip string) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).Size(25, 25).Radius(5).Center().Tooltip(tip).Label(tip)
 	if b.Hovered() {
@@ -255,40 +178,24 @@ func paneIconButton(c *ui.Context, t *ui.Theme, key string, icon *ui.SVG, tip st
 }
 
 func (a *App) fileContextMenu(m *ui.Menu, b *fileBrowser, remote bool) {
-	f := selectedEntry(b.localEntries, b.localSel)
-	if remote {
-		f = selectedEntry(b.remoteEntries, b.remoteSel)
-	}
+	f := selectedEntry(b.remoteEntries, b.remoteSel)
 	if f != nil {
 		label := "打开"
-		if remote && !f.IsDir() {
+		if !f.IsDir() {
 			label = "编辑"
 		}
 		if m.Item(label).Chosen() {
-			if remote {
-				a.openRemoteSelected(b)
-			} else {
-				a.openLocalSelected(b)
-			}
+			a.openRemoteSelected(b)
 		}
-		if remote {
-			label := "下载到本机"
-			if f.IsDir() {
-				label = "下载文件夹"
-			}
-			if m.Item(label).Chosen() {
-				a.downloadSelected(b)
-			}
-			if m.Item("发送到其他服务器…").Chosen() {
-				a.openRemoteTransferDialog(b)
-			}
-		} else {
-			if m.Item("上传到远端").Chosen() {
-				a.uploadSelected(b)
-			}
-			if m.Item("下载远端所选").Chosen() {
-				a.downloadSelected(b)
-			}
+		label = "下载到本机"
+		if f.IsDir() {
+			label = "下载文件夹"
+		}
+		if m.Item(label).Chosen() {
+			a.downloadSelected(b)
+		}
+		if m.Item("发送到其他服务器…").Chosen() {
+			a.openRemoteTransferDialog(b)
 		}
 		m.Separator()
 	}
@@ -303,25 +210,19 @@ func (a *App) fileContextMenu(m *ui.Menu, b *fileBrowser, remote bool) {
 		if m.Item("重命名…").Chosen() {
 			a.promptRename(b, remote)
 		}
-		if remote && m.Item("修改权限…").Chosen() {
+		if m.Item("修改权限…").Chosen() {
 			a.openChmodDialog(b, true)
 		}
 		if m.Item("删除").Chosen() {
 			a.deleteSelected(b, remote)
 		}
-		// Local entries keep the confirmed delete only; on a remote server the
-		// quick path covers a folder as well, as rm -rf would.
-		if remote && m.Item("快速删除（rm）").Chosen() {
+		if m.Item("快速删除（rm）").Chosen() {
 			a.quickRemoveSelected(b, true)
 		}
 	}
 	m.Separator()
 	if m.Item("刷新").Chosen() {
-		if remote {
-			b.loadRemote()
-		} else {
-			b.loadLocal()
-		}
+		b.loadRemote()
 	}
 }
 
@@ -333,20 +234,14 @@ func (a *App) fileBackgroundMenu(m *ui.Menu, b *fileBrowser, remote bool) {
 		a.promptMkdir(b, remote)
 	}
 	m.Separator()
-	if remote {
-		if m.Item("上传文件…").Chosen() {
-			a.uploadViaDialog(b)
-		}
-		if m.Item("上传文件夹…").Chosen() {
-			a.uploadFolderViaDialog(b)
-		}
+	if m.Item("上传文件…").Chosen() {
+		a.uploadViaDialog(b)
+	}
+	if m.Item("上传文件夹…").Chosen() {
+		a.uploadFolderViaDialog(b)
 	}
 	if m.Item("刷新").Chosen() {
-		if remote {
-			b.loadRemote()
-		} else {
-			b.loadLocal()
-		}
+		b.loadRemote()
 	}
 }
 
@@ -373,6 +268,9 @@ func bottomFileColumns() []ui.TableColumn {
 
 // fileTableTheme keeps row selection quiet: a translucent accent wash with
 // normal text, instead of the bright accent fill used by primary controls.
+// The table header takes its color from TextMuted, so it is faded one step
+// here: the header's weight is fixed by the table widget, and a quieter
+// color is what keeps it from reading as bold.
 func fileTableTheme(t *ui.Theme) *ui.Theme {
 	tableTheme := *t
 	tableTheme.Background = colTreeBg
@@ -380,6 +278,7 @@ func fileTableTheme(t *ui.Theme) *ui.Theme {
 	tableTheme.Accent = colAccentSoft
 	tableTheme.AccentText = colText
 	tableTheme.Focus = colAccentLine
+	tableTheme.TextMuted = colMuted2
 	// Only a chosen row is painted: the pointer passing over the list on its
 	// way to the toolbar must not light rows up.
 	tableTheme.SurfaceHover = colTreeBg
@@ -523,48 +422,6 @@ func remoteCell(c *ui.Context, b *fileBrowser, row, col int) {
 	fileCell(c, f, owner, col, b.remoteChosen(row))
 }
 
-func (a *App) navigateLocal(b *fileBrowser, dir string) {
-	if err := b.setLocalDir(dir); err != nil {
-		b.localErr = err.Error()
-		return
-	}
-	b.revealLocalTreePath(b.localDir)
-	a.fileErr = ""
-}
-
-func (b *fileBrowser) setLocalDir(dir string) error {
-	dir = filepath.Clean(expandLocal(dir))
-	entries, err := readLocalDir(dir)
-	if err != nil {
-		return err
-	}
-	b.localDir = dir
-	b.localPathInput = dir
-	b.localAll = entries
-	sortFileEntries(b.localAll, b.localSort)
-	b.localSortApplied = b.localSort
-	b.applyLocalFilter()
-	b.localFilterApplied = b.localFilter
-	b.localSel = -1
-	b.localSelection.Clear()
-	b.localErr = ""
-
-	// Keep the open tree branch in sync with the table, like loadRemote does.
-	if b.localMode && b.treeKids != nil {
-		kids := make([]string, 0, len(entries))
-		for _, f := range entries {
-			if f.IsDir() {
-				kids = append(kids, filepath.Join(dir, f.Name()))
-			}
-		}
-		sort.Strings(kids)
-		b.treeKids[dir] = kids
-		b.treeLoaded[dir] = true
-		delete(b.treeErr, dir)
-	}
-	return nil
-}
-
 func (a *App) navigateRemote(b *fileBrowser, dir string) {
 	if b.client == nil {
 		b.remoteErr = "SFTP 不可用"
@@ -602,12 +459,6 @@ func (a *App) navigateRemote(b *fileBrowser, dir string) {
 	b.loadRemote()
 	b.revealTreePath(dir)
 	a.fileErr = ""
-}
-
-func (b *fileBrowser) loadLocal() {
-	if err := b.setLocalDir(b.localDir); err != nil {
-		b.localErr = err.Error()
-	}
 }
 
 func (b *fileBrowser) loadRemote() {
@@ -665,23 +516,6 @@ func (b *fileBrowser) loadTreeDir(dir string) {
 		return
 	}
 	b.treeLoaded[dir] = true
-	if b.localMode {
-		entries, err := readLocalDir(dir)
-		if err != nil {
-			b.treeErr[dir] = err.Error()
-			return
-		}
-		kids := make([]string, 0, len(entries))
-		for _, f := range entries {
-			if f.IsDir() {
-				kids = append(kids, filepath.Join(dir, f.Name()))
-			}
-		}
-		sort.Strings(kids)
-		b.treeKids[dir] = kids
-		delete(b.treeErr, dir)
-		return
-	}
 	if b.client == nil {
 		return
 	}
@@ -704,42 +538,6 @@ func (b *fileBrowser) loadTreeDir(dir string) {
 	sort.Strings(kids)
 	b.treeKids[dir] = kids
 	delete(b.treeErr, dir)
-}
-
-// revealLocalTreePath loads and opens the local tree down to dir, so the
-// active folder's branch is visible when the pane appears.
-func (b *fileBrowser) revealLocalTreePath(dir string) {
-	if !b.localMode {
-		return
-	}
-	root, segs := localPathParts(dir)
-	b.loadTreeDir(root)
-	b.treeOpen[root] = true
-	acc := root
-	for _, seg := range segs {
-		acc = filepath.Join(acc, seg)
-		b.treeOpen[acc] = true
-		b.loadTreeDir(acc)
-	}
-}
-
-// localPathParts splits a local directory into its volume root (C:\ or a
-// UNC share root) and the folders below it.
-func localPathParts(dir string) (string, []string) {
-	dir = filepath.Clean(dir)
-	vol := filepath.VolumeName(dir)
-	root := vol + string(filepath.Separator)
-	if vol == "" {
-		root = string(filepath.Separator)
-	}
-	rest := strings.TrimPrefix(dir, root)
-	segs := make([]string, 0, 4)
-	for _, seg := range strings.Split(rest, string(filepath.Separator)) {
-		if seg != "" {
-			segs = append(segs, seg)
-		}
-	}
-	return root, segs
 }
 
 // revealTreePath expands the ancestors of dir so the active branch is visible
@@ -765,19 +563,6 @@ func (b *fileBrowser) revealTreePath(dir string) {
 	}
 }
 
-func (a *App) openLocalSelected(b *fileBrowser) {
-	f := selectedEntry(b.localEntries, b.localSel)
-	if f == nil {
-		return
-	}
-	p := filepath.Join(b.localDir, f.Name())
-	if f.IsDir() {
-		a.navigateLocal(b, p)
-		return
-	}
-	_ = mygo.Shell.OpenPath(p)
-}
-
 func (a *App) openRemoteSelected(b *fileBrowser) {
 	if b.client == nil {
 		b.remoteErr = "SFTP 不可用"
@@ -793,15 +578,6 @@ func (a *App) openRemoteSelected(b *fileBrowser) {
 		return
 	}
 	a.openRemoteEditor(b, remote)
-}
-
-func (a *App) uploadSelected(b *fileBrowser) {
-	f := selectedEntry(b.localEntries, b.localSel)
-	if f == nil {
-		a.fileErr = "请先在左侧选择文件或文件夹"
-		return
-	}
-	a.uploadPaths(b, []string{filepath.Join(b.localDir, f.Name())})
 }
 
 func (a *App) downloadSelected(b *fileBrowser) {
@@ -1212,28 +988,9 @@ func copyWithProgressFrom(ctx context.Context, dst io.Writer, src io.Reader, tot
 }
 
 func (a *App) quickRemoveSelected(b *fileBrowser, remote bool) {
-	var f os.FileInfo
-	if remote {
-		f = selectedEntry(b.remoteEntries, b.remoteSel)
-	} else {
-		f = selectedEntry(b.localEntries, b.localSel)
-	}
+	f := selectedEntry(b.remoteEntries, b.remoteSel)
 	if f == nil {
 		a.fileErr = "请先选择一个文件"
-		return
-	}
-
-	if !remote {
-		if f.IsDir() {
-			a.fileErr = "快速删除仅支持文件，目录请使用“删除”"
-			return
-		}
-		if err := os.Remove(filepath.Join(b.localDir, f.Name())); err != nil {
-			a.fileErr = "删除失败: " + err.Error()
-			return
-		}
-		a.status = "已删除 " + f.Name()
-		b.loadLocal()
 		return
 	}
 
@@ -1436,27 +1193,12 @@ func filterFileEntries(list []os.FileInfo, query string) []os.FileInfo {
 	return out
 }
 
-func (b *fileBrowser) applyLocalFilter() {
-	base := b.localAll
-	if base == nil {
-		base = b.localEntries
-	}
-	b.localEntries = filterFileEntries(base, b.localFilter)
-}
-
 func (b *fileBrowser) applyRemoteFilter() {
 	base := b.remoteAll
 	if base == nil {
 		base = b.remoteEntries
 	}
 	b.remoteEntries = filterFileEntries(base, b.remoteFilter)
-}
-
-func (b *fileBrowser) localFileTotal() int {
-	if b.localAll != nil {
-		return len(b.localAll)
-	}
-	return len(b.localEntries)
 }
 
 func (b *fileBrowser) remoteFileTotal() int {
@@ -1469,21 +1211,10 @@ func (b *fileBrowser) remoteFileTotal() int {
 // syncFileViews applies a header click's sort and a filter typed into the
 // bar before the tables build, so the rows and counts match the controls.
 func (b *fileBrowser) syncFileViews() {
-	if b.localSort != b.localSortApplied {
-		sortFileEntries(b.localAll, b.localSort)
-		b.localSortApplied = b.localSort
-		b.applyLocalFilter()
-	}
 	if b.remoteSort != b.remoteSortApplied {
 		sortFileEntries(b.remoteAll, b.remoteSort)
 		b.remoteSortApplied = b.remoteSort
 		b.applyRemoteFilter()
-	}
-	if b.localFilter != b.localFilterApplied {
-		b.applyLocalFilter()
-		b.localFilterApplied = b.localFilter
-		b.localSel = -1
-		b.localSelection.Clear()
 	}
 	if b.remoteFilter != b.remoteFilterApplied {
 		b.applyRemoteFilter()
@@ -1491,23 +1222,6 @@ func (b *fileBrowser) syncFileViews() {
 		b.remoteSel = -1
 		b.remoteSelection.Clear()
 	}
-}
-
-func readLocalDir(dir string) ([]os.FileInfo, error) {
-	des, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]os.FileInfo, 0, len(des))
-	for _, de := range des {
-		info, err := de.Info()
-		if err != nil {
-			continue
-		}
-		out = append(out, info)
-	}
-	sortEntries(out)
-	return out, nil
 }
 
 func (b *fileBrowser) expandRemote(p string) string {
@@ -1525,18 +1239,6 @@ func (b *fileBrowser) expandRemote(p string) string {
 		return path.Join(b.remoteDir, p)
 	}
 	return path.Clean(p)
-}
-
-func expandLocal(p string) string {
-	p = strings.TrimSpace(p)
-	home, _ := os.UserHomeDir()
-	if p == "" || p == "~" {
-		return home
-	}
-	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		return filepath.Join(home, p[2:])
-	}
-	return p
 }
 
 func safeLocalName(name string) string {
@@ -1585,18 +1287,7 @@ func selectedEntry(list []os.FileInfo, selected int) os.FileInfo {
 	return list[selected]
 }
 
-func localFileKey(name string) string  { return "l:" + name }
 func remoteFileKey(name string) string { return "r:" + name }
-
-func (b *fileBrowser) localChosen(row int) bool {
-	if row < 0 || row >= len(b.localEntries) {
-		return false
-	}
-	if b.localSelection.Has(localFileKey(b.localEntries[row].Name())) {
-		return true
-	}
-	return b.localSelection.Len() == 0 && b.localSel == row
-}
 
 func (b *fileBrowser) remoteChosen(row int) bool {
 	if row < 0 || row >= len(b.remoteEntries) {

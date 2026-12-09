@@ -115,7 +115,6 @@ func (a *App) openRemoteEditor(b *fileBrowser, remote string) {
 	})
 	a.editorIndex = len(a.editorSessions) - 1
 	a.fileErr = ""
-	a.status = "已打开 " + name
 	a.showEditorWindow()
 }
 
@@ -413,7 +412,6 @@ func (a *App) saveEditor(es *editorSession) {
 				es.baseMod = st.ModTime()
 			}
 			es.browser.loadRemote()
-			a.status = "已保存 " + es.name
 		})
 	}()
 }

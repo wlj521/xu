@@ -9,9 +9,9 @@ func (a *App) titleBar(c *ui.Context, t *ui.Theme, bar ui.TitleBar) {
 	if h < titleBarHeight {
 		h = titleBarHeight
 	}
-	rightWidth := monitorWidth(c) - (bar.Right + 10)
-	if rightWidth < 150 {
-		rightWidth = 150
+	rightWidth := float32(248)
+	if a.editorWin != nil {
+		rightWidth += 32
 	}
 
 	ui.Row(c).Height(h).Shrink(0).AlignItems(ui.Center).
@@ -28,19 +28,30 @@ func (a *App) titleBar(c *ui.Context, t *ui.Theme, bar ui.TitleBar) {
 }
 
 func (a *App) titleBrand(c *ui.Context, t *ui.Theme, h float32) {
-	ui.Row(c).Width(monitorWidth(c)).Height(h).Padding(0, 14).Gap(10).AlignItems(ui.Center).
+	ui.Row(c).Width(monitorWidth(c)).Height(h).Padding(0, 14).Gap(7).AlignItems(ui.Center).
 		BorderWidth(0, 1, 0, 0).BorderColor(colLine).DragWindow().Children(func() {
-		ui.Image(c, titleIcon).Size(27, 27).Fit(ui.Contain).Shrink(0)
-		ui.Column(c).Gap(1).Children(func() {
-			ui.Text(c, "Xu").FontSize(13).FontWeight(650).LetterSpacing(0.2).TextColor(colText).NoWrap()
-			ui.Text(c, "SSH 工作台").FontSize(7.5).FontWeight(650).
-				LetterSpacing(1.4).TextColor(colMuted2).NoWrap()
-		})
+		ui.Image(c, titleIcon).Size(22, 22).Fit(ui.Contain).Shrink(0)
+		ui.Text(c, "Xu").FontSize(13).FontWeight(650).LetterSpacing(0.2).TextColor(colText).NoWrap()
+		ui.Text(c, "SSH 工作台").FontSize(9).TextColor(colMuted).NoWrap()
 	})
 }
 
 func (a *App) titleChip(c *ui.Context, t *ui.Theme, h float32) {
-	ui.Row(c).Grow(1).Height(h).AlignItems(ui.Center).Padding(0, 16).DragWindow().Children(func() {
+	ui.Row(c).Grow(1).Height(h).AlignItems(ui.Center).Padding(0, 16, 0, 10).DragWindow().Children(func() {
+		mgr := ui.ButtonBase(c.Key("tb-manager")).Height(28).Padding(0, 10).Gap(6).Radius(6).AlignItems(ui.Center).
+			Tooltip("连接管理器").Label("连接管理器")
+		mgr.Background(colPanel).Border(1, colLine)
+		if mgr.Hovered() {
+			mgr.Background(colPanel2).BorderColor(colLine2)
+		}
+		mgr.Children(func() {
+			iconEl(c, iconManager, 13, colMuted)
+			ui.Text(c, "连接管理器").FontSize(10.5).TextColor(colText2).NoWrap()
+		})
+		if mgr.Clicked() {
+			a.openConnectionManager()
+		}
+
 		ui.Text(c, "").Grow(1)
 		b := ui.ButtonBase(c.Key("title-search")).Grow(1).MaxWidth(420).Height(28).
 			Padding(0, 10).Radius(8).Gap(8).AlignItems(ui.Center)
@@ -117,6 +128,37 @@ func (a *App) titleActions(c *ui.Context, t *ui.Theme, h float32) {
 
 		if iconButton(c, t, "tb-settings", iconGear, "设置（Ctrl Alt S）").Clicked() {
 			a.openSettings()
+		}
+	})
+}
+
+// statusBar is the quiet bottom strip: who is connected, the latest status
+// text, and one-click toggles for the two side panels.
+func (a *App) statusBar(c *ui.Context, t *ui.Theme) {
+	ts := a.activeTerminal()
+	left := "未连接"
+	dot := colMuted2
+	if ts != nil {
+		dot = colGreen
+		if ts.exited {
+			dot = colRed
+		}
+		left = ts.Title
+		if p := a.profileForTerm(ts); p != nil && p.Name != "" {
+			left = p.Name
+		}
+	}
+	ui.Row(c).Height(22).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
+		Background(colPanelTop).BorderWidth(1, 0, 0, 0).BorderColor(colLine).Children(func() {
+		statusDot(c, dot, 6)
+		ui.Text(c, shortLabel(left, 24)).FontSize(10.5).FontWeight(600).TextColor(colText2).NoWrap()
+		ui.Text(c, "").Grow(1)
+		ui.Text(c, "UTF-8 · LF").Font("Cascadia Code").FontSize(9.5).TextColor(colMuted2).NoWrap()
+		if quietActionH(c, t, "statusbar-dock", "底部面板", iconFolder, a.bottomFiles, 20, 11).Clicked() {
+			a.toggleDock()
+		}
+		if quietActionH(c, t, "statusbar-monitor", "监控栏", iconActivity, !a.monitorCollapsed, 20, 11).Clicked() {
+			a.toggleMonitor()
 		}
 	})
 }

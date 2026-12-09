@@ -155,7 +155,7 @@ func (a *App) hostKeyModal(c *ui.Context, t *ui.Theme) {
 	panel := ui.DialogBase(c, &a.hostKeyOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 600)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			a.hostKeyHeader(c)
 			a.hostKeyBody(c, fingerprint)

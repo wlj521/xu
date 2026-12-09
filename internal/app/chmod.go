@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -35,16 +34,12 @@ func fileModeFromChecks(checks [9]bool) os.FileMode {
 
 func (a *App) openChmodDialog(b *fileBrowser, remote bool) {
 	var f os.FileInfo
-	if remote {
-		f = selectedEntry(b.remoteEntries, b.remoteSel)
-	} else {
-		f = selectedEntry(b.localEntries, b.localSel)
-	}
+	f = selectedEntry(b.remoteEntries, b.remoteSel)
 	if f == nil {
 		a.fileErr = "请先选择一个文件"
 		return
 	}
-	if remote && b.client == nil {
+	if b.client == nil {
 		a.fileErr = "SSH 连接不可用"
 		return
 	}
@@ -72,7 +67,7 @@ func (a *App) chmodModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.chmodOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 440)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			a.chmodHeader(c)
 			a.chmodBody(c)
@@ -166,28 +161,18 @@ func (a *App) applyChmod() {
 
 	mode := fileModeFromChecks(a.chmodMode)
 	var err error
-	if a.chmodRemote {
-		if b.client == nil {
-			err = fmt.Errorf("SSH 连接不可用")
-		} else {
-			err = b.client.Chmod(path.Join(b.remoteDir, a.chmodName), mode)
-		}
+	if b.client == nil {
+		err = fmt.Errorf("SSH 连接不可用")
 	} else {
-		err = os.Chmod(filepath.Join(b.localDir, a.chmodName), mode.Perm())
+		err = b.client.Chmod(path.Join(b.remoteDir, a.chmodName), mode)
 	}
 	if err != nil {
 		a.chmodErr = "修改失败: " + err.Error()
 		return
 	}
 
-	name, remote := a.chmodName, a.chmodRemote
 	a.chmodOpen = false
 	a.chmodErr = ""
 	a.chmodBrowser = nil
-	if remote {
-		b.loadRemote()
-	} else {
-		b.loadLocal()
-	}
-	a.status = fmt.Sprintf("权限已修改：%s → %03o", name, mode.Perm())
+	b.loadRemote()
 }

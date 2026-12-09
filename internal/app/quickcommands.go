@@ -86,7 +86,6 @@ func (a *App) runQuickCommand(q store.QuickCommand) {
 	a.quickCmdOpen = false
 	ts.Term.Paste(q.Command)
 	ts.focusRequest = true
-	a.status = "已填入快捷命令：" + q.Name
 }
 
 func (a *App) openNewQuickCommand() {
@@ -171,14 +170,9 @@ func (a *App) saveQuickCommandEditor() {
 		return
 	}
 
-	action := "已更新快捷命令 "
-	if a.quickCmdID == 0 {
-		action = "已添加快捷命令 "
-	}
 	a.quickCmdEditOpen = false
 	a.quickCmdErr = ""
 	a.loadQuickCommands()
-	a.status = action + name
 }
 
 func (a *App) deleteQuickCommand(q store.QuickCommand) {
@@ -222,7 +216,7 @@ func (a *App) quickCommandPopover(c *ui.Context, t *ui.Theme) {
 
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).Height(28).Gap(7).AlignItems(ui.Center).Children(func() {
-				iconEl(c, iconCommand, 13, colCyan)
+				iconEl(c, iconBolt, 13, colCyan)
 				ui.Text(c, "快捷命令").FontSize(11.5).FontWeight(650).NoWrap()
 				ui.Text(c, fmt.Sprintf("%d 条", total)).FontSize(8.8).
 					Font("Cascadia Code").TextColor(colMuted2).NoWrap()
@@ -234,7 +228,7 @@ func (a *App) quickCommandPopover(c *ui.Context, t *ui.Theme) {
 
 			if total == 0 {
 				ui.Column(c).FillWidth().Padding(22, 18).Center().Gap(6).Children(func() {
-					iconEl(c, iconCommand, 22, colMuted2)
+					iconEl(c, iconBolt, 22, colMuted2)
 					ui.Text(c, "还没有快捷命令").FontSize(10.5).TextColor(colMuted)
 					ui.Text(c, "点击“新建”添加常用目录或日志命令").FontSize(9).TextColor(colMuted2)
 				})
@@ -335,13 +329,13 @@ func (a *App) quickCommandModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.quickCmdEditOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(fitDialogWidth(c, 560)).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Row(c).Height(62).Shrink(0).Padding(0, 18).Gap(11).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
 				ui.Box(c).Size(32, 32).Radius(8).
 					Background(colCyan.Alpha(0.1)).Border(1, colCyan.Alpha(0.26)).Center().Children(func() {
-					iconEl(c, iconCommand, 15, colCyan)
+					iconEl(c, iconBolt, 15, colCyan)
 				})
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, title).FontSize(14.5).FontWeight(650)

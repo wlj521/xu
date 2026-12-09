@@ -189,7 +189,6 @@ func (a *App) setAccent(index int) {
 	if a.store != nil {
 		_ = a.store.SetSetting(a.ctx, "ui.accent", strconv.Itoa(index))
 	}
-	a.status = "强调色已更新"
 }
 
 func (a *App) setThemeMode(mode int) {
@@ -198,11 +197,6 @@ func (a *App) setThemeMode(mode int) {
 	}
 	a.settings.Theme = mode
 	a.updatePalette(a.uiDark())
-	if mode == 2 {
-		a.status = "已切换到浅色主题"
-	} else {
-		a.status = "已切换到深色主题"
-	}
 	a.applyTermSettings()
 	a.ApplyThemeSource()
 	if a.store != nil {

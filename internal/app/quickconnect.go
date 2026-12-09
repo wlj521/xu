@@ -76,9 +76,6 @@ func (a *App) quickSubtitle() string {
 func (a *App) quickToolbar(c *ui.Context, t *ui.Theme) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		qcSearchField(c, "qc-search", &a.quickFilter, "搜索名称、主机、用户名或分组").Grow(1)
-		if ghostAction(c, t, "qc-local", "本机终端", iconTerm).Clicked() {
-			a.OpenLocalTerminal()
-		}
 		if ghostAction(c, t, "qc-manage", "连接管理", iconConnections).Clicked() {
 			a.openConnectionManager()
 		}
@@ -270,9 +267,6 @@ func (a *App) quickEmptyState(c *ui.Context, t *ui.Theme) {
 			if primaryAction(c, "qc-empty-new", "新建连接", iconPlus).Clicked() {
 				a.openConnectForm()
 			}
-			if ghostAction(c, t, "qc-empty-local", "本机终端", iconTerm).Clicked() {
-				a.OpenLocalTerminal()
-			}
 		})
 	})
 }
@@ -421,7 +415,7 @@ func (a *App) connectionManagerModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.managerOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(dlgW).Height(dlgH).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			a.managerHeader(c, t)
 			a.managerToolbar(c, t)

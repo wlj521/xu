@@ -63,7 +63,7 @@ func TestInspectorRendersSSH(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 800)
 	tt.Frame()
 	for _, want := range []string{
-		"CPU 使用率", "内存", "交换", "网络", "全部网卡", "延迟 · PING", "SSH RTT · 14 ms",
+		"CPU 使用率", "内存", "交换", "网络", "全部网卡", "延迟", "14 ms",
 		"磁盘", "/boot", "进程", "主机", "java", "11.3%",
 	} {
 		if !tt.HasText(want) {
@@ -86,25 +86,6 @@ func TestInspectorRendersSSH(t *testing.T) {
 		if tt.HasText(gone) {
 			t.Fatalf("inspector still has obsolete tab %q", gone)
 		}
-	}
-}
-
-func TestLocalInspectorOffersConnectionManager(t *testing.T) {
-	a := New()
-	a.stop()
-	a.terms = []*termSession{{ID: 1, Title: "PowerShell 7", local: true}}
-	a.syncTabs()
-
-	tt := ui.NewTester(a.View, 1440, 900)
-	tt.Frame()
-	if !tt.HasText("连接管理") {
-		t.Fatalf("local monitor has no connection manager action; texts = %q", tt.Texts())
-	}
-	if err := tt.Click("连接管理"); err != nil {
-		t.Fatalf("click 连接管理: %v", err)
-	}
-	if !a.managerOpen {
-		t.Fatal("the local monitor action must open the connection manager")
 	}
 }
 
@@ -222,7 +203,7 @@ func TestMonitorCardsKeepHeightWhileSampling(t *testing.T) {
 
 		tt := ui.NewTester(a.View, 1280, 800)
 		tt.Frame()
-		ping, ok := tt.Find("延迟 · PING")
+		ping, ok := tt.Find("延迟")
 		if !ok {
 			t.Fatalf("ping header not found; texts = %q", tt.Texts())
 		}

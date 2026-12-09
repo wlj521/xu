@@ -99,7 +99,7 @@ func (a *App) knownHostsModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.knownHostsOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(w).Height(h).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Column(c).FillHeight().Children(func() {
 				a.knownHostsHeader(c, t)

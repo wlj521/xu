@@ -131,8 +131,6 @@ func (a *App) startTerminalSplit(otherID int64, layout splitLayout) {
 	}
 	active.term.focusRequest = true
 	a.splitRatioDirty = false
-	a.status = fmt.Sprintf("%s · %s | %s", layout.label(),
-		a.tabDisplayTitle(active), a.tabDisplayTitle(other))
 	a.saveWorkspace()
 }
 
@@ -141,7 +139,6 @@ func (a *App) setTerminalSplitLayout(layout splitLayout) {
 		return
 	}
 	a.terminalSplit.layout = layout
-	a.status = "已切换为" + layout.label()
 	a.saveWorkspace()
 }
 
@@ -168,7 +165,6 @@ func (a *App) replaceTerminalSplitPane(tabID int64) {
 		s.firstID = replacement.id
 	}
 	active.term.focusRequest = true
-	a.status = "分屏另一侧已切换为 " + a.tabDisplayTitle(replacement)
 	a.saveWorkspace()
 }
 
@@ -237,7 +233,6 @@ func (a *App) terminalSplitMenu(m *ui.Menu) {
 			if active.term != nil {
 				active.term.focusRequest = true
 			}
-			a.status = "已退出终端分屏"
 			a.saveWorkspace()
 		}
 		return
@@ -377,15 +372,7 @@ func (a *App) terminalSplitPane(c *ui.Context, tab *appTab, focused bool) {
 		if focused && a.finding && ts.Term != nil {
 			a.findBar(c, ts)
 		}
-		if ts.local && ts.exited {
-			ui.Row(c).Padding(5, 10).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "本地终端已退出").FontSize(9).TextColor(colAmber)
-				if ui.Button(c, "新开本地终端").Clicked() {
-					a.OpenLocalTerminal()
-				}
-			})
-		}
-		if !ts.local && ts.exited {
+		if ts.exited {
 			ui.Row(c).Padding(5, 10).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "连接已断开").FontSize(9).TextColor(colRed)
 				if ui.Button(c, "重连").Disabled(ts.reconnecting).Clicked() {

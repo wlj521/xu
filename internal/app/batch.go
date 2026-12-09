@@ -40,10 +40,6 @@ func (a *App) openBatch() {
 		a.status = "请先连接一台 SSH 服务器"
 		return
 	}
-	if ts.local {
-		a.status = "批量命令需要先打开 SSH 会话"
-		return
-	}
 	a.setDockTab(dockCommands)
 	a.batchErr = ""
 	a.batchChoices = make([]batchChoice, 0, len(a.profiles))
@@ -63,7 +59,7 @@ func (a *App) closeBatch() {
 
 func (a *App) batchView(c *ui.Context, t *ui.Theme) {
 	ui.Column(c).Grow(1).Padding(24, 28, 20, 28).Gap(14).Children(func() {
-		pageHeader(c, t, iconCommand, "批量命令", "在多个已保存会话中执行同一条命令", func() {
+		pageHeader(c, t, iconPrompt, "批量命令", "在多个已保存会话中执行同一条命令", func() {
 			if ghostAction(c, t, "batch-close", "关闭", nil).Clicked() {
 				a.closeBatch()
 			}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/pkg/sftp"
 )
 
 func TestChmodModeChecks(t *testing.T) {
@@ -18,10 +19,11 @@ func TestChmodModeChecks(t *testing.T) {
 func TestOpenChmodDialogUsesCurrentMode(t *testing.T) {
 	a := New()
 	b := newFileBrowser(1, nil, t.TempDir(), "")
-	b.localEntries = []os.FileInfo{fakeInfo{name: "run.sh", mode: 0o640}}
-	b.localSel = 0
+	b.client = &sftp.Client{}
+	b.remoteEntries = []os.FileInfo{fakeInfo{name: "run.sh", mode: 0o640}}
+	b.remoteSel = 0
 
-	a.openChmodDialog(b, false)
+	a.openChmodDialog(b, true)
 	if !a.chmodOpen || a.chmodName != "run.sh" {
 		t.Fatalf("chmod dialog = open:%v name:%q", a.chmodOpen, a.chmodName)
 	}

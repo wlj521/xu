@@ -46,7 +46,7 @@ func TestQuickConnectRendersUserGroups(t *testing.T) {
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()
 
-	for _, want := range []string{"快速连接", "生产环境", "alpha", "未分组", "beta", "本机终端"} {
+	for _, want := range []string{"快速连接", "生产环境", "alpha", "未分组", "beta"} {
 		if !tt.HasText(want) {
 			t.Fatalf("quick connect missing %q; texts = %q", want, tt.Texts())
 		}

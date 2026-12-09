@@ -33,7 +33,7 @@ func (a *App) dialWithPromptCtx(ctx context.Context, p sshx.Profile, progress ss
 }
 
 func (a *App) reconnect(ts *termSession) {
-	if ts == nil || ts.reconnecting || ts.local {
+	if ts == nil || ts.reconnecting {
 		return
 	}
 

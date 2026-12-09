@@ -37,7 +37,7 @@ func (a *App) settingsLogHighlight(c *ui.Context, t *ui.Theme) {
 				a.applyLogPreset(a.logPresetPick)
 			}
 		})
-		settingsNote(c, iconTerm, "含 ANSI 颜色、进度条和全屏程序的行会原样放行；本地终端暂不支持。")
+		settingsNote(c, iconTerm, "含 ANSI 颜色、进度条和全屏程序的行会原样放行。")
 	})
 }
 
@@ -128,7 +128,7 @@ func (a *App) logRulesModal(c *ui.Context, t *ui.Theme) {
 	ui.DialogBase(c, &a.logRulesOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(shade)
 		panel.Width(dlgW).Height(dlgH).Padding(0).Background(colPanel).
-			Border(1, colLine2).Radius(14).
+			Border(1, colLine2).Radius(12).
 			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
 			ui.Column(c).Grow(1).Padding(20).Gap(12).Children(func() {
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {

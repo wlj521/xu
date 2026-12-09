@@ -13,11 +13,11 @@ func TestConnectionManagerFromWelcome(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 800)
 	tt.Frame()
 
-	if !tt.HasText("还没有打开的会话") {
+	if !tt.HasText("连接服务器") {
 		t.Fatalf("texts = %q", tt.Texts())
 	}
 
-	if err := tt.Click("连接管理"); err != nil {
+	if err := tt.Click("连接管理器"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
