@@ -9,6 +9,13 @@ import (
 )
 
 func TestLocalPathParts(t *testing.T) {
+	// localPathParts is Windows path logic (volume roots, UNC shares). The
+	// same expectations cannot hold on Linux, where filepath treats `C:\`
+	// as a relative name — gate the cases on the separator so the Linux CI
+	// job stays green without losing Windows coverage.
+	if filepath.Separator != '\\' {
+		t.Skip("Windows path semantics only")
+	}
 	cases := []struct {
 		dir  string
 		root string
