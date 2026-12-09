@@ -10,4 +10,15 @@ go test ./...
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 go vet ./...
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# gofmt gate: catches real formatting drift (CRLF alone no longer trips it
+# thanks to .gitattributes). Lists offending files, then fails.
+$unformatted = @(gofmt -l .)
+if ($unformatted.Count -gt 0) {
+    Write-Host "gofmt: 以下文件未格式化，请运行 gofmt -w 后重新提交：" -ForegroundColor Red
+    $unformatted | ForEach-Object { Write-Host "  $_" }
+    exit 1
+}
+
+exit 0

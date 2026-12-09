@@ -20,3 +20,23 @@ jobs:
       - name: Run tests and vet
         shell: pwsh
         run: ./test-local.ps1
+
+  # Compile/vet the non-Windows code paths (fonts_other, agentconn_unix,
+  # bundle defaults) that the Windows job never builds.
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build, vet and test (Linux)
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...

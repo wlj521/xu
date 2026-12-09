@@ -148,17 +148,32 @@ func (f *Forward) proxy(clientConn, remoteConn net.Conn, clientReader io.Reader,
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		n, _ := io.Copy(remoteConn, clientReader)
-		first(n)
+		// Count as bytes flow, not when the direction closes: the UI polls
+		// Bytes() while long-lived tunnels are still open.
+		_, _ = io.Copy(countWriter{w: remoteConn, add: first}, clientReader)
 		closeWrite(remoteConn)
 	}()
 	go func() {
 		defer wg.Done()
-		n, _ := io.Copy(clientConn, remoteConn)
-		second(n)
+		_, _ = io.Copy(countWriter{w: clientConn, add: second}, remoteConn)
 		closeWrite(clientConn)
 	}()
 	wg.Wait()
+}
+
+// countWriter forwards writes and reports each chunk to add(), so tunnel
+// byte counters stay live instead of only updating at connection close.
+type countWriter struct {
+	w   io.Writer
+	add func(int64)
+}
+
+func (c countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if n > 0 {
+		c.add(int64(n))
+	}
+	return n, err
 }
 
 func (f *Forward) acceptLocal(client *ssh.Client, target string) {
