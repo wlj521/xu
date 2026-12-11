@@ -65,6 +65,28 @@ func (a *App) openKnownHosts() {
 
 func (a *App) closeKnownHosts() {
 	a.knownHostsOpen = false
+	a.closeKnownHostDelete()
+}
+
+// askDeleteKnownHost opens the confirmation instead of deleting at once: a
+// known_hosts entry is the one thing that protects the next connection, and it
+// cannot be restored by clicking undo.
+func (a *App) askDeleteKnownHost(record store.KnownHost) {
+	a.knownHostDelete = &record
+	a.knownHostDeleteOpen = true
+}
+
+func (a *App) closeKnownHostDelete() {
+	a.knownHostDeleteOpen = false
+	a.knownHostDelete = nil
+}
+
+func (a *App) confirmKnownHostDelete() {
+	record := a.knownHostDelete
+	a.closeKnownHostDelete()
+	if record != nil {
+		a.deleteKnownHost(*record)
+	}
 }
 
 func (a *App) deleteKnownHost(record store.KnownHost) {
@@ -165,7 +187,7 @@ func (a *App) knownHostsBody(c *ui.Context) {
 				ui.Text(c, "").Grow(1)
 				if dangerAction(c, fmt.Sprintf("known-host-delete-%s-%d", record.Host, record.Port),
 					"删除", iconTrash).Clicked() {
-					a.deleteKnownHost(record)
+					a.askDeleteKnownHost(record)
 				}
 			})
 			ui.Text(c, record.Fingerprint).FontSize(9.8).Font("Cascadia Code").
@@ -184,4 +206,81 @@ func (a *App) knownHostsFooter(c *ui.Context, t *ui.Theme) {
 			a.closeKnownHosts()
 		}
 	})
+}
+
+// knownHostDeleteModal asks before a trusted host key is removed. It sits
+// above the management list and keeps the address and fingerprint visible, so
+// the user can tell exactly which entry is about to go.
+func (a *App) knownHostDeleteModal(c *ui.Context, t *ui.Theme) {
+	if !a.knownHostDeleteOpen {
+		return
+	}
+	record := a.knownHostDelete
+	if record == nil || !a.knownHostsOpen {
+		a.closeKnownHostDelete()
+		return
+	}
+	address := knownHostAddress(record.Host, record.Port)
+
+	shade := ui.Hex("#000000").Alpha(0.58)
+	if !a.uiDark() {
+		shade = ui.Hex("#0f172a").Alpha(0.3)
+	}
+
+	panel := ui.DialogBase(c, &a.knownHostDeleteOpen, func(backdrop, panel ui.Element) {
+		backdrop.Background(shade)
+		panel.Width(fitDialogWidth(c, 460)).Padding(0).Background(colPanel).
+			Border(1, colLine2).Radius(12).
+			Shadow(0, 26, 70, 0, ui.Hex("#000000").Alpha(0.42)).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				ui.Row(c).Height(62).Shrink(0).Padding(0, 18).Gap(11).AlignItems(ui.Center).
+					BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
+					ui.Box(c).Size(30, 30).Radius(8).
+						Background(colRed.Alpha(0.1)).Border(1, colRed.Alpha(0.26)).Center().Children(func() {
+						iconEl(c, iconTrash, 15, colRed)
+					})
+					ui.Column(c).Grow(1).Gap(2).Children(func() {
+						ui.Text(c, "删除主机密钥").FontSize(14.5).FontWeight(650)
+						ui.Text(c, "known_hosts").FontSize(9.5).Font("Cascadia Code").TextColor(colMuted)
+					})
+					if iconButton(c, t, "known-host-delete-close", iconClose, "关闭").Clicked() {
+						a.closeKnownHostDelete()
+					}
+				})
+
+				ui.Column(c).Padding(16, 18).Gap(10).Children(func() {
+					ui.Text(c, address).FontSize(13).FontWeight(600).
+						Font("Cascadia Code").TextColor(colText).NoWrap()
+					ui.Text(c, record.Fingerprint).FontSize(9.8).Font("Cascadia Code").
+						LineHeight(1.5).TextColor(colMuted).Selectable()
+					ui.Box(c).FillWidth().Padding(9, 10).Radius(7).
+						Background(colRed.Alpha(0.08)).Border(1, colRed.Alpha(0.22)).Children(func() {
+						ui.Row(c).Gap(7).AlignItems(ui.Start).Children(func() {
+							iconEl(c, iconAlert, 12, colRed)
+							ui.Text(c, "删除后，下次连接该主机会重新核对指纹，且无法撤销。").
+								FontSize(10).TextColor(colRed).LineHeight(1.45)
+						})
+					})
+				})
+
+				ui.Row(c).Height(56).Shrink(0).Padding(0, 18).Gap(8).AlignItems(ui.Center).
+					BorderWidth(1, 0, 0, 0).BorderColor(colLine).Children(func() {
+					ui.Text(c, "此操作不可撤销").FontSize(9).TextColor(colMuted2).NoWrap()
+					ui.Text(c, "").Grow(1)
+					if ghostAction(c, t, "known-host-delete-cancel", "取消", nil).Clicked() {
+						a.closeKnownHostDelete()
+					}
+					if dangerPrimaryAction(c, "known-host-delete-confirm", "确认删除", iconTrash).Clicked() {
+						a.confirmKnownHostDelete()
+					}
+				})
+			})
+		})
+	})
+	if panel.Dismissed() {
+		a.closeKnownHostDelete()
+	}
+	if !a.knownHostDeleteOpen {
+		a.knownHostDelete = nil
+	}
 }

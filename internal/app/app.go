@@ -178,9 +178,11 @@ type App struct {
 
 	// Saved SSH host keys and their management dialog. The live trust map is
 	// separate because SSH handshakes read it from background goroutines.
-	knownHostsOpen bool
-	knownHosts     []store.KnownHost
-	knownHostsErr  string
+	knownHostsOpen      bool
+	knownHosts          []store.KnownHost
+	knownHostsErr       string
+	knownHostDeleteOpen bool
+	knownHostDelete     *store.KnownHost
 
 	trustMu sync.Mutex
 	trusted map[string]string
@@ -291,7 +293,7 @@ type App struct {
 	transferConflictPick string
 	settingsErr          string
 	settingsInvalid      bool
-	settingsStatus       string
+	settingsDataDir      string
 	schemes              *schemePickerState
 	logHL                *logHighlighter
 	logRulesOpen         bool
@@ -549,6 +551,9 @@ func (a *App) View(c *ui.Context) {
 		if a.knownHostsOpen {
 			a.knownHostsModal(c, t)
 		}
+		if a.knownHostDeleteOpen {
+			a.knownHostDeleteModal(c, t)
+		}
 		if a.authPromptOpen {
 			a.authPromptModal(c, t)
 		}
@@ -598,7 +603,6 @@ func (a *App) View(c *ui.Context) {
 					a.settingsOpen = true
 				}
 			}
-			a.settingsStatus = ""
 		}
 		// Build status and notifications last so changes made by the frame's
 		// own handlers appear immediately, above every panel and dialog.

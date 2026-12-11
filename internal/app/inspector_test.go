@@ -92,7 +92,7 @@ func TestInspectorRendersSSH(t *testing.T) {
 func TestSettingsAboutShowsGitHub(t *testing.T) {
 	a := New()
 	a.openSettings()
-	a.settingsSection = 5
+	a.settingsSection = 7
 
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()

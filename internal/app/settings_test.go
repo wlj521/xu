@@ -29,7 +29,7 @@ func TestSettingsViewRenders(t *testing.T) {
 
 	a.settingsSection = 1
 	tt.Frame()
-	for _, want := range []string{"字体", "终端字体", "字号", "回滚缓冲", "选中即复制"} {
+	for _, want := range []string{"字体", "终端字体", "字号", "回滚缓冲", "选中即复制", "自动换行"} {
 		if !tt.HasText(want) {
 			t.Fatalf("terminal settings missing %q; texts = %q", want, tt.Texts())
 		}
@@ -38,12 +38,30 @@ func TestSettingsViewRenders(t *testing.T) {
 	a.settingsSection = 3
 	tt.Frame()
 	for _, want := range []string{
-		"恢复上次工作区", "并发任务", "同名文件", "历史保留", "最近 7 天",
-		"监控告警", "阈值告警", "断线提醒", "桌面通知", "资源阈值", "延迟阈值",
-		"备份与迁移", "连接与设置备份",
+		"断线自动重连", "恢复上次工作区", "连接策略", "主机密钥", "管理",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("connection settings missing %q; texts = %q", want, tt.Texts())
+		}
+	}
+
+	a.settingsSection = 4
+	tt.Frame()
+	for _, want := range []string{
+		"监控告警", "阈值告警", "断线提醒", "桌面通知", "资源阈值", "延迟阈值",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("notification settings missing %q; texts = %q", want, tt.Texts())
+		}
+	}
+
+	a.settingsSection = 5
+	tt.Frame()
+	for _, want := range []string{
+		"并发任务", "同名文件", "最近 7 天", "备份与迁移", "连接与设置备份",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("transfer settings missing %q; texts = %q", want, tt.Texts())
 		}
 	}
 }
@@ -353,7 +371,7 @@ func TestSettingsShowsAllAccentLabels(t *testing.T) {
 func TestSettingsShortcutsSection(t *testing.T) {
 	a := New()
 	a.openSettings()
-	a.settingsSection = 4
+	a.settingsSection = 6
 
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()

@@ -34,6 +34,7 @@ func TestKnownHostsManagementListsAndDeletes(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := a.applyTheme(c)
 		a.knownHostsModal(c, theme)
+		a.knownHostDeleteModal(c, theme)
 	}, 1024, 720)
 	tt.Frame()
 	for _, want := range []string{
@@ -48,13 +49,66 @@ func TestKnownHostsManagementListsAndDeletes(t *testing.T) {
 		}
 	}
 
+	// The row's delete button only asks; nothing is removed before the user
+	// confirms in the dialog.
 	if err := tt.Click("删除"); err != nil {
-		t.Fatalf("delete known host: %v", err)
+		t.Fatalf("open delete confirmation: %v", err)
+	}
+	tt.Frame()
+	if !a.knownHostDeleteOpen {
+		t.Fatal("clicking 删除 did not ask for confirmation")
+	}
+	for _, want := range []string{"删除主机密钥", "确认删除", "此操作不可撤销"} {
+		if !tt.HasText(want) {
+			t.Fatalf("delete confirmation does not show %q; texts = %q", want, tt.Texts())
+		}
+	}
+	records, err := st.KnownHostRecords(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("known host was deleted before confirmation: %+v", records)
+	}
+
+	// Escape dismisses the confirmation, not the manager underneath it.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.knownHostDeleteOpen {
+		t.Fatal("Escape did not close the confirmation")
+	}
+	if !a.knownHostsOpen {
+		t.Fatal("Escape also closed the known hosts manager")
+	}
+	if records, err = st.KnownHostRecords(ctx); err != nil || len(records) != 1 {
+		t.Fatalf("known hosts after Escape = %+v (err %v)", records, err)
+	}
+
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("open delete confirmation for cancel: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel delete: %v", err)
+	}
+	tt.Frame()
+	if a.knownHostDeleteOpen {
+		t.Fatal("取消 did not close the confirmation")
+	}
+	if records, err = st.KnownHostRecords(ctx); err != nil || len(records) != 1 {
+		t.Fatalf("known hosts after cancel = %+v (err %v)", records, err)
+	}
+
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("open delete confirmation again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("确认删除"); err != nil {
+		t.Fatalf("confirm delete: %v", err)
 	}
 	tt.Frame()
 
-	records, err := st.KnownHostRecords(ctx)
-	if err != nil {
+	if records, err = st.KnownHostRecords(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if len(records) != 0 {

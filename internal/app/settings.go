@@ -115,11 +115,14 @@ func (a *App) openSettings() {
 	a.searchOpen = false
 	a.settingsErr = ""
 	a.settingsInvalid = false
-	a.settingsStatus = ""
 	a.settingsFontPick = fontChoiceForFamily(a.settings.FontFamily)
 	a.settingsUIFontPick = uiFontChoiceForFamily(a.settings.UIFontFamily)
 	a.settingsFontSizeF = float64(a.settings.FontSize)
 	a.settingsScrollPick = fmt.Sprintf("%d MB", a.settings.ScrollbackMB)
+	a.settingsDataDir = ""
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
+		a.settingsDataDir = dir
+	}
 	a.refreshKnownHosts()
 	a.reloadSchemes()
 	a.schemes.query = ""
@@ -137,6 +140,7 @@ func (a *App) openSettings() {
 func (a *App) closeSettings() {
 	a.settingsOpen = false
 	a.knownHostsOpen = false
+	a.closeKnownHostDelete()
 	a.logRulesOpen = false
 }
 
@@ -153,15 +157,19 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 		{"终端", iconTerm},
 		{"配色", iconPalette},
 		{"连接", iconLink},
-		{"快捷键", iconCommand},
+		{"通知", iconActivity},
+		{"传输", iconTransfer},
+		{"快捷键", iconKeyboard},
 		{"关于", iconHelp},
 	}
-	titles := []string{"外观", "终端", "配色", "连接", "快捷键", "关于"}
+	titles := []string{"外观", "终端", "配色", "连接", "通知", "传输", "快捷键", "关于"}
 	subtitles := []string{
 		"深色与浅色拥有独立的表面层级与终端配色，切换会立即生效。",
-		"字号与字体立即作用于已打开的终端，回滚缓冲对新会话生效。",
+		"字号、字体、回滚缓冲与编辑器行为。",
 		"内置 Ghostty 配色，可搜索、预览并立即应用到已打开的终端。",
 		"同一主机的终端、SFTP 与监控共用一个 SSH 连接；工作区可在启动时恢复。",
+		"资源与延迟阈值、断线提醒和桌面通知。",
+		"传输并发、同名文件策略与备份迁移。",
 		"常用操作的键盘快捷键。",
 		"Xu 是一个不依赖 WebView 的原生 SSH 工作台。",
 	}
@@ -182,7 +190,7 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 					BorderWidth(0, 1, 0, 0).BorderColor(colLine).Children(func() {
 					ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 20, 0).Children(func() {
 						ui.Text(c, "设置").FontSize(18).FontWeight(650).TextColor(colText)
-						ui.Text(c, "PREFERENCES").FontSize(8).FontWeight(650).
+						ui.Text(c, "PREFERENCES").FontSize(8.5).FontWeight(650).
 							LetterSpacing(1.3).TextColor(colMuted2)
 					})
 
@@ -200,7 +208,7 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 							}
 							b.Children(func() {
 								iconEl(c, sectionItem.icon, 14, condColor(active, colCyan, colMuted))
-								ui.Text(c, sectionItem.label).FontSize(11.8).
+								ui.Text(c, sectionItem.label).FontSize(12).
 									FontWeight(condWeight(active, 600, 500)).
 									TextColor(condColor(active, colText, colText2)).NoWrap()
 							})
@@ -216,9 +224,9 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Image(c, titleIcon).Size(24, 24).Fit(ui.Contain).Shrink(0)
 						ui.Column(c).Grow(1).Gap(1).Children(func() {
-							ui.Text(c, "Xu "+mygo.App.Version()).FontSize(9.2).Font("Cascadia Code").
+							ui.Text(c, "Xu "+mygo.App.Version()).FontSize(9.6).Font("Cascadia Code").
 								TextColor(colText2)
-							ui.Text(c, "修改即时生效").FontSize(8.2).TextColor(colMuted2)
+							ui.Text(c, "修改即时生效 · 自动保存").FontSize(9).TextColor(colMuted2)
 						})
 					})
 				})
@@ -227,15 +235,15 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
 						ui.Column(c).Grow(1).Gap(5).Children(func() {
 							ui.Text(c, titles[section]).FontSize(18).FontWeight(650).TextColor(colText)
-							ui.Text(c, subtitles[section]).FontSize(11).TextColor(colMuted).
+							ui.Text(c, subtitles[section]).FontSize(11.5).TextColor(colMuted).
 								LineHeight(1.55)
 						})
-						close := ui.ButtonBase(c.Key("settings-modal-close")).Size(26, 26).
+						close := ui.ButtonBase(c.Key("settings-modal-close")).Size(30, 30).
 							Radius(7).Center().Tooltip("关闭").Label("关闭")
 						if close.Hovered() {
 							close.Background(colPanel2)
 						}
-						close.Children(func() { iconEl(c, iconClose, 13, colMuted) })
+						close.Children(func() { iconEl(c, iconClose, 14, colMuted) })
 						if close.Clicked() {
 							a.closeSettings()
 						}
@@ -253,8 +261,12 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 									case 3:
 										a.settingsConnection(c, t)
 									case 4:
-										a.settingsShortcuts(c, t)
+										a.settingsNotifications(c, t)
 									case 5:
+										a.settingsTransfer(c, t)
+									case 6:
+										a.settingsShortcuts(c, t)
+									case 7:
 										a.settingsAbout(c, t)
 									default:
 										a.settingsAppearance(c, t)
@@ -270,48 +282,6 @@ func (a *App) settingsModal(c *ui.Context, t *ui.Theme) {
 						})
 					}
 				})
-			})
-		})
-	})
-}
-
-func (a *App) settingsView(c *ui.Context, t *ui.Theme) {
-	subtitles := []string{
-		"主题与面板布局",
-		"字体、字号与回滚缓冲",
-		"终端配色、预览与主题文件",
-		"连接保活、认证、主机密钥与工作区",
-		"常用操作的键盘快捷键",
-		"版本、数据目录与项目信息",
-	}
-	sub := "外观、终端与连接行为"
-	if a.settingsSection >= 0 && a.settingsSection < len(subtitles) {
-		sub = subtitles[a.settingsSection]
-	}
-
-	ui.Column(c).Grow(1).Fill().Padding(24, 28, 20, 28).Gap(16).Children(func() {
-		pageHeader(c, t, iconGear, "设置", sub, func() {
-			if ghostAction(c, t, "settings-close-top", "关闭", nil).Clicked() {
-				a.closeSettings()
-			}
-		})
-
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Width(680).Padding(0, 16, 0, 0).Gap(14).Children(func() {
-				switch a.settingsSection {
-				case 1:
-					a.settingsTerminal(c, t)
-				case 2:
-					ui.Column(c).Height(440).Children(func() { a.settingsScheme(c, t) })
-				case 3:
-					a.settingsConnection(c, t)
-				case 4:
-					a.settingsShortcuts(c, t)
-				case 5:
-					a.settingsAbout(c, t)
-				default:
-					a.settingsAppearance(c, t)
-				}
 			})
 		})
 	})
@@ -347,7 +317,7 @@ func (a *App) settingsAppearance(c *ui.Context, t *ui.Theme) {
 	})
 
 	settingsGroup(c, "布局", false, func() {
-		settingsRow(c, "桌面布局", "左侧栏是服务器监控；打开的会话与新标签页集中在顶部标签栏，文件、传输、隧道与命令在底部面板。", nil)
+		settingsNote(c, iconPanel, "左侧栏是服务器监控；打开的会话与新标签页集中在顶部标签栏，文件、传输、隧道与命令在底部面板。")
 		settingsNote(c, iconActivity, "服务器监控与底部文件面板各自带收起按钮，收起后会保留一个可点击的展开入口，不占用顶部操作区。")
 	})
 }
@@ -356,9 +326,12 @@ func (a *App) accentSwatch(c *ui.Context, index int, label string) {
 	accent, _, _, _, _, _ := accentPalette(a.uiDark(), index)
 	active := a.settings.Accent == index
 	b := ui.ButtonBase(c.Key(fmt.Sprintf("accent-%d", index))).Size(24, 24).Radius(7).
-		Background(accent).Tooltip(label).Label(label)
+		Center().Background(accent).Tooltip(label).Label(label)
 	if active {
 		b.Border(2, colText)
+		b.Children(func() {
+			iconEl(c, iconCheck, 10, condColor(colorIsDark(accent), ui.Hex("#FFFFFF"), ui.Hex("#0F172A")))
+		})
 	} else {
 		b.Border(2, ui.Transparent)
 	}
@@ -424,15 +397,15 @@ func (a *App) themeChoiceCard(c *ui.Context, t *ui.Theme, key, label string, mod
 func (a *App) settingsTerminal(c *ui.Context, t *ui.Theme) {
 	settingsGroup(c, "显示", true, func() {
 		settingsRow(c, "字号", "终端等宽字体的显示大小。", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				slider := ui.StepSlider(c, &a.settingsFontSizeF, 11, 18, 0.5).Width(150)
+			ui.Row(c).Width(250).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+				slider := ui.StepSlider(c, &a.settingsFontSizeF, 11, 18, 0.5).Width(170)
 				if slider.Changed() {
 					a.settingsFontSize = strconv.Itoa(int(a.settingsFontSizeF + 0.5))
 					a.settings.FontSize = int(a.settingsFontSizeF + 0.5)
 					a.applyTermSettings()
 				}
 				ui.Text(c, fmt.Sprintf("%.1f px", a.settingsFontSizeF)).FontSize(10.5).
-					Font("Cascadia Code").TextColor(colText2).Width(48).TextAlign(ui.End)
+					Font("Cascadia Code").TextColor(colText2).Width(56).TextAlign(ui.End)
 			})
 		})
 		settingsRow(c, "字体", "仅显示已安装的等宽字体，选择后立即应用。", func() {
@@ -463,6 +436,14 @@ func (a *App) settingsTerminal(c *ui.Context, t *ui.Theme) {
 		settingsRow(c, "查找高亮", "终端内搜索的命中项使用强调色。", func() {
 			if ui.Switch(c, &a.settings.FindHighlight).Changed() {
 				a.applyTermSettings()
+			}
+		})
+	})
+
+	settingsGroup(c, "编辑器", false, func() {
+		settingsRow(c, "自动换行", "编辑器中的长行按窗口宽度折行；工具栏与 Alt+Z 也可以切换。", func() {
+			if ui.Switch(c, &a.settings.EditorWrap).Changed() {
+				a.setEditorWrap(a.settings.EditorWrap)
 			}
 		})
 	})
@@ -501,13 +482,36 @@ func (a *App) settingsScheme(c *ui.Context, t *ui.Theme) {
 
 	active := rows[sel]
 	th := a.schemePreviewTheme(active)
+	matched := 0
+	query := strings.ToLower(strings.TrimSpace(s.query))
+	for _, name := range s.names {
+		if query == "" || strings.Contains(strings.ToLower(name), query) {
+			matched++
+		}
+	}
+	countLabel := fmt.Sprintf("%d 套", matched)
+	if query != "" {
+		countLabel = fmt.Sprintf("%d / %d 套", matched, len(s.names))
+	}
 
 	ui.Row(c).Grow(1).Gap(14).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &s.query).Grow(1).Height(32).FontSize(10.5).
+				ui.TextInput(c, &s.query).Grow(1).Height(32).FontSize(11).
 					Placeholder("搜索配色名称")
-				ui.Text(c, fmt.Sprintf("%d 套", len(s.names))).FontSize(9.4).
+				if s.query != "" {
+					clear := ui.ButtonBase(c.Key("scheme-clear")).Size(24, 24).Radius(6).
+						Center().Tooltip("清空搜索").Label("清空搜索")
+					if clear.Hovered() {
+						clear.Background(colPanel2)
+					}
+					clear.Children(func() { iconEl(c, iconClose, 11, colMuted) })
+					if clear.Clicked() {
+						s.query = ""
+						s.list.ScrollTo(0, ui.Start)
+					}
+				}
+				ui.Text(c, countLabel).FontSize(10).
 					Font("Cascadia Code").TextColor(colMuted2).Shrink(0)
 			})
 
@@ -524,23 +528,23 @@ func (a *App) settingsScheme(c *ui.Context, t *ui.Theme) {
 		})
 
 		ui.Column(c).Width(206).Gap(7).Children(func() {
-			ui.Text(c, "预览").FontSize(10.5).FontWeight(620).TextColor(colText2)
+			ui.Text(c, "预览").FontSize(11).FontWeight(620).TextColor(colText2)
 			a.schemePreview(c, th)
 
 			title := "Default · 跟随外观"
 			if active != "" {
 				title = active
 			}
-			ui.Text(c, title).FontSize(10.8).FontWeight(600).TextColor(colText).NoWrap()
+			ui.Text(c, title).FontSize(11.2).FontWeight(600).TextColor(colText).NoWrap()
 			ui.Text(c, fmt.Sprintf("共 %d 套 · 内置 Ghostty 配色", len(s.names))).
-				FontSize(9.2).TextColor(colMuted2)
+				FontSize(9.8).TextColor(colMuted2)
 			if active != "" && colorIsDark(th.Background) != a.uiDark() {
 				ui.Text(c, "该配色与界面明暗相反，仅作用于终端区域。").
-					FontSize(9).TextColor(colAmber).LineHeight(1.5)
+					FontSize(9.5).TextColor(colAmber).LineHeight(1.5)
 			}
 
 			ui.Text(c, "支持 Ghostty 主题文件，文件名即配色名。").
-				FontSize(8.6).TextColor(colMuted2).LineHeight(1.45)
+				FontSize(9.2).TextColor(colMuted2).LineHeight(1.45)
 			ui.Text(c, "").Grow(1)
 			if ghostAction(c, t, "scheme-folder", "主题文件夹", iconFolder).Clicked() {
 				a.openThemeFolder()
@@ -617,7 +621,7 @@ func (a *App) schemeRow(row ui.ListRow, name string) {
 		if label == "" {
 			label = "Default"
 		}
-		ui.Text(c, label).FontSize(10.1).Grow(1).NoWrap().
+		ui.Text(c, label).FontSize(10.6).Grow(1).NoWrap().
 			TextColor(condColor(selected, colText, colText2))
 		for i := 1; i <= 6; i++ {
 			ui.Box(c).Size(5, 9).Radius(2).Shrink(0).Background(th.Palette[i])
@@ -639,7 +643,7 @@ func (a *App) schemePreview(c *ui.Context, th *terminal.Theme) {
 	line := func(parts ...schemePreviewPart) {
 		ui.Row(c).Gap(0).AlignItems(ui.Center).Children(func() {
 			for _, part := range parts {
-				text := ui.Text(c, part.text).Font("Cascadia Code").FontSize(9).
+				text := ui.Text(c, part.text).Font("Cascadia Code").FontSize(9.5).
 					TextColor(part.color).NoWrap()
 				if part.bold {
 					text.FontWeight(700)
@@ -713,8 +717,31 @@ func (a *App) openThemeFolder() {
 		a.status = "无法创建主题文件夹: " + err.Error()
 		return
 	}
-	if err := exec.Command("explorer.exe", dir).Start(); err != nil {
+	if err := openFolder(dir); err != nil {
 		a.status = "无法打开主题文件夹: " + err.Error()
+	}
+}
+
+func (a *App) openDataFolder() {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil || dir == "" {
+		a.settingsErr = "无法定位数据目录"
+		return
+	}
+	if err := openFolder(dir); err != nil {
+		a.settingsErr = "无法打开数据目录: " + err.Error()
+	}
+}
+
+// openFolder reveals dir in the system file manager.
+func openFolder(dir string) error {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("explorer.exe", dir).Start()
+	case "darwin":
+		return exec.Command("open", dir).Start()
+	default:
+		return exec.Command("xdg-open", dir).Start()
 	}
 }
 
@@ -738,40 +765,27 @@ func ghosttyThemeDir() string {
 
 func (a *App) settingsConnection(c *ui.Context, t *ui.Theme) {
 	settingsGroup(c, "保持与重连", true, func() {
-		settingsKV(c, "心跳保活", "每 30 秒")
-		settingsKV(c, "握手超时", "15 秒")
-		settingsKV(c, "空闲回收", "5 分钟")
-		settingsKV(c, "重连策略", "指数退避 · 最多 3 次")
 		settingsRow(c, "断线自动重连", "网络恢复后自动恢复终端与 SFTP 会话。", func() {
 			ui.Switch(c, &a.settings.AutoReconnect)
 		})
 		settingsRow(c, "恢复上次工作区", "启动时只恢复标签顺序，不会自动建立 SSH 连接；点击标签内的「连接」后才拨号并启动自动转发。", func() {
 			ui.Switch(c, &a.settings.RestoreWorkspace)
 		})
+		settingsNote(c, iconActivity, "连接策略：心跳保活 30 秒 · 握手超时 15 秒 · 空闲回收 5 分钟 · 断线后指数退避，最多重连 3 次。")
 	})
 
 	settingsGroup(c, "安全", false, func() {
-		settingsKV(c, "密码保存", "系统钥匙串")
-		settingsKV(c, "数据库明文", "不保存")
 		settingsRow(c, "主机密钥", fmt.Sprintf("%d 个已保存；可查看完整指纹或删除，删除后下次连接会重新核对。", len(a.knownHosts)), func() {
 			if ghostAction(c, t, "settings-known-hosts", "管理", iconShield).Clicked() {
 				a.openKnownHosts()
 			}
 		})
-		settingsNote(c, iconShield, "私钥可选择任意路径；加密私钥的口令只停留在内存中，不写入数据库或日志。")
+		settingsNote(c, iconShield, "密码保存在系统钥匙串，数据库不保存明文；私钥可选择任意路径，加密私钥的口令只停留在内存中。")
 	})
+}
 
-	settingsGroup(c, "文件传输", false, func() {
-		settingsRow(c, "并发任务", "同时执行的传输任务数量；更高的并发会占用更多带宽。", func() {
-			ui.Select(c, &a.transferLimitPick, transferConcurrencyOptions()).Width(110)
-		})
-		settingsRow(c, "同名文件", "目录上传或下载遇到相同文件时使用该策略。", func() {
-			ui.Select(c, &a.transferConflictPick, []string{"覆盖", "跳过", "重命名"}).Width(110)
-		})
-		settingsKV(c, "历史保留", "最近 7 天")
-	})
-
-	settingsGroup(c, "监控告警", false, func() {
+func (a *App) settingsNotifications(c *ui.Context, t *ui.Theme) {
+	settingsGroup(c, "监控告警", true, func() {
 		settingsRow(c, "阈值告警", "CPU、内存、磁盘或 SSH 延迟超过阈值时提醒；持续超限不会重复通知。", func() {
 			ui.Switch(c, &a.settings.MonitorAlerts)
 		})
@@ -783,28 +797,40 @@ func (a *App) settingsConnection(c *ui.Context, t *ui.Theme) {
 		})
 		settingsRow(c, "资源阈值", "CPU / 内存 / 磁盘使用率，范围 50–100%；默认 90%。", func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "CPU").FontSize(8.2).TextColor(colMuted2)
-				ui.TextInput(c.Key("monitor-cpu"), &a.monitorCPUPick).Width(48).Height(28).
-					Font("Cascadia Code").FontSize(9.5).MaxLength(5).Label("CPU 阈值")
-				ui.Text(c, "%").FontSize(8.2).TextColor(colMuted2)
-				ui.Text(c, "内存").FontSize(8.2).TextColor(colMuted2)
-				ui.TextInput(c.Key("monitor-memory"), &a.monitorMemPick).Width(48).Height(28).
-					Font("Cascadia Code").FontSize(9.5).MaxLength(5).Label("内存阈值")
-				ui.Text(c, "%").FontSize(8.2).TextColor(colMuted2)
-				ui.Text(c, "磁盘").FontSize(8.2).TextColor(colMuted2)
-				ui.TextInput(c.Key("monitor-disk"), &a.monitorDiskPick).Width(48).Height(28).
-					Font("Cascadia Code").FontSize(9.5).MaxLength(5).Label("磁盘阈值")
-				ui.Text(c, "%").FontSize(8.2).TextColor(colMuted2)
+				ui.Text(c, "CPU").FontSize(9.2).TextColor(colMuted2)
+				ui.TextInput(c.Key("monitor-cpu"), &a.monitorCPUPick).Width(52).Height(28).
+					Font("Cascadia Code").FontSize(10).MaxLength(5).Label("CPU 阈值")
+				ui.Text(c, "%").FontSize(9.2).TextColor(colMuted2)
+				ui.Text(c, "内存").FontSize(9.2).TextColor(colMuted2)
+				ui.TextInput(c.Key("monitor-memory"), &a.monitorMemPick).Width(52).Height(28).
+					Font("Cascadia Code").FontSize(10).MaxLength(5).Label("内存阈值")
+				ui.Text(c, "%").FontSize(9.2).TextColor(colMuted2)
+				ui.Text(c, "磁盘").FontSize(9.2).TextColor(colMuted2)
+				ui.TextInput(c.Key("monitor-disk"), &a.monitorDiskPick).Width(52).Height(28).
+					Font("Cascadia Code").FontSize(10).MaxLength(5).Label("磁盘阈值")
+				ui.Text(c, "%").FontSize(9.2).TextColor(colMuted2)
 			})
 		})
 		settingsRow(c, "延迟阈值", "通过 SSH keepalive 测得的往返时间，范围 50–5000 ms；默认 500 ms。", func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key("monitor-latency"), &a.monitorLatencyPick).Width(56).Height(28).
-					Font("Cascadia Code").FontSize(9.5).MaxLength(5).Label("延迟阈值")
-				ui.Text(c, "ms").FontSize(8.2).TextColor(colMuted2)
+				ui.TextInput(c.Key("monitor-latency"), &a.monitorLatencyPick).Width(60).Height(28).
+					Font("Cascadia Code").FontSize(10).MaxLength(5).Label("延迟阈值")
+				ui.Text(c, "ms").FontSize(9.2).TextColor(colMuted2)
 			})
 		})
 		settingsNote(c, iconActivity, "超过阈值后需回落到阈值以下才会再次提醒，避免同一告警持续刷屏。")
+	})
+}
+
+func (a *App) settingsTransfer(c *ui.Context, t *ui.Theme) {
+	settingsGroup(c, "文件传输", true, func() {
+		settingsRow(c, "并发任务", "同时执行的传输任务数量；更高的并发会占用更多带宽。", func() {
+			ui.Select(c, &a.transferLimitPick, transferConcurrencyOptions()).Width(110)
+		})
+		settingsRow(c, "同名文件", "目录上传或下载遇到相同文件时使用该策略。", func() {
+			ui.Select(c, &a.transferConflictPick, []string{"覆盖", "跳过", "重命名"}).Width(110)
+		})
+		settingsNote(c, iconHistory, "传输历史自动保留最近 7 天。")
 	})
 
 	settingsGroup(c, "备份与迁移", false, func() {
@@ -828,13 +854,21 @@ func (a *App) settingsAbout(c *ui.Context, t *ui.Theme) {
 		ui.Image(c, titleIcon).Size(38, 38).Fit(ui.Contain).Shrink(0)
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, "Xu "+mygo.App.Version()).FontSize(14.5).FontWeight(650).TextColor(colText)
-			ui.Text(c, "SSH Workspace · mygo + Ghostty VT").FontSize(10.5).
+			ui.Text(c, "SSH Workspace · mygo + Ghostty VT").FontSize(11).
 				Font("Cascadia Code").TextColor(colMuted)
 		})
 	})
 
 	settingsGroup(c, "数据", false, func() {
-		settingsKV(c, "数据目录", "~/.xu")
+		dataDir := a.settingsDataDir
+		if dataDir == "" {
+			dataDir = "无法定位数据目录"
+		}
+		settingsRow(c, "数据目录", dataDir, func() {
+			if ghostAction(c, t, "settings-open-data", "打开", iconFolder).Clicked() {
+				a.openDataFolder()
+			}
+		})
 		settingsKV(c, "会话数据库", "xu.db · SQLite")
 		settingsKV(c, "终端引擎", "Ghostty VT")
 	})
@@ -845,7 +879,7 @@ func (a *App) settingsAbout(c *ui.Context, t *ui.Theme) {
 				if err := mygo.Shell.OpenExternal(githubURL); err != nil {
 					a.settingsErr = "打开 GitHub 失败: " + err.Error()
 				} else {
-					a.settingsStatus = "已在浏览器打开 GitHub"
+					a.status = "已在浏览器打开 GitHub"
 				}
 			}
 		})
@@ -882,11 +916,11 @@ func (a *App) settingsShortcuts(c *ui.Context, t *ui.Theme) {
 			for j := 0; j < 2 && i+j < len(pairs); j++ {
 				pair := pairs[i+j]
 				ui.Row(c).Grow(1).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, pair[0]).FontSize(10.8).TextColor(colText2)
+					ui.Text(c, pair[0]).FontSize(11.2).TextColor(colText2)
 					ui.Text(c, "").Grow(1)
-					ui.Box(c).Height(18).Padding(0, 6).Radius(4).Background(colPanel2).
+					ui.Box(c).Height(20).Padding(0, 7).Radius(4).Background(colPanel2).
 						Border(1, colLine).Center().Children(func() {
-						ui.Text(c, pair[1]).FontSize(9.2).Font("Cascadia Code").TextColor(colMuted2)
+						ui.Text(c, pair[1]).FontSize(10).Font("Cascadia Code").TextColor(colMuted2)
 					})
 				})
 			}
@@ -910,7 +944,7 @@ func settingsGroup(c *ui.Context, label string, first bool, build func()) {
 	}
 	col.Children(func() {
 		if label != "" {
-			ui.Text(c, label).FontSize(9.5).FontWeight(650).LetterSpacing(0.8).TextColor(colMuted2)
+			ui.Text(c, label).FontSize(10).FontWeight(650).LetterSpacing(0.8).TextColor(colMuted2)
 		}
 		build()
 	})
@@ -919,9 +953,9 @@ func settingsGroup(c *ui.Context, label string, first bool, build func()) {
 func settingsRow(c *ui.Context, title, desc string, control func()) {
 	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(colText2)
+			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(colText2)
 			if desc != "" {
-				ui.Text(c, desc).FontSize(10).TextColor(colMuted).LineHeight(1.55)
+				ui.Text(c, desc).FontSize(10.8).TextColor(colMuted).LineHeight(1.55)
 			}
 		})
 		if control != nil {
@@ -933,9 +967,9 @@ func settingsRow(c *ui.Context, title, desc string, control func()) {
 func settingsKV(c *ui.Context, key, value string) {
 	ui.Row(c).FillWidth().Padding(6, 0).BorderWidth(0, 0, 1, 0).BorderColor(colLine).
 		AlignItems(ui.Center).Children(func() {
-		ui.Text(c, key).FontSize(10.8).TextColor(colMuted)
+		ui.Text(c, key).FontSize(11.2).TextColor(colMuted)
 		ui.Text(c, "").Grow(1)
-		ui.Text(c, value).FontSize(10.2).Font("Cascadia Code").TextColor(colText2)
+		ui.Text(c, value).FontSize(10.8).Font("Cascadia Code").TextColor(colText2)
 	})
 }
 
@@ -943,44 +977,7 @@ func settingsNote(c *ui.Context, icon *ui.SVG, text string) {
 	ui.Row(c).FillWidth().Padding(8, 10).Gap(7).Radius(7).
 		Background(colPanel2).Border(1, colLine).AlignItems(ui.Start).Children(func() {
 		iconEl(c, icon, 11, colMuted)
-		ui.Text(c, text).FontSize(10).TextColor(colMuted).LineHeight(1.55)
-	})
-}
-
-func (a *App) settingsFooter(c *ui.Context, t *ui.Theme) {
-	if a.settingsErr != "" {
-		ui.Box(c).FillWidth().Padding(9, 11).Radius(6).
-			Background(colRed.Alpha(0.07)).Border(1, colRed.Alpha(0.18)).Children(func() {
-			ui.Text(c, a.settingsErr).FontSize(11).TextColor(colRed)
-		})
-	}
-	if a.settingsStatus != "" {
-		ui.Box(c).FillWidth().Padding(9, 11).Radius(6).
-			Background(colGreen.Alpha(0.07)).Border(1, colGreen.Alpha(0.18)).Children(func() {
-			ui.Text(c, a.settingsStatus).FontSize(11).TextColor(colGreen)
-		})
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		if primaryAction(c, "settings-save", "保存设置", iconSave).Clicked() {
-			a.saveSettings()
-		}
-		ui.Text(c, "修改会立即作用于此窗口。").
-			FontSize(10.5).TextColor(colMuted2).NoWrap()
-	})
-}
-
-func settingsCard(c *ui.Context, title, desc string, build func()) {
-	ui.Column(c).FillWidth().Padding(18).Background(colPanel).
-		Border(1, colLine).Radius(8).Gap(12).Children(func() {
-		if title != "" {
-			ui.Column(c).Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(colText)
-				if desc != "" {
-					ui.Text(c, desc).FontSize(11).TextColor(colMuted2).LineHeight(1.5)
-				}
-			})
-		}
-		build()
+		ui.Text(c, text).FontSize(10.6).TextColor(colMuted).LineHeight(1.55)
 	})
 }
 
@@ -1198,9 +1195,8 @@ func (a *App) saveSettings() {
 				return
 			}
 		}
-		a.settingsStatus = "已保存"
 	} else {
-		a.settingsStatus = "已保存（仅本次运行，会话库未就绪）"
+		a.status = "设置仅对本次运行生效（会话库未就绪）"
 	}
 
 	a.settingsErr = ""

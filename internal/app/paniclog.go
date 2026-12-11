@@ -6,17 +6,18 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
-// logPanic leaves a stack in ~/.xu/logs when a background task panics. The
-// task itself reports a normal error, so one bad delete cannot take the whole
-// window down with it.
+// logPanic leaves a stack under the app's log directory when a background
+// task panics. The task itself reports a normal error, so one bad delete
+// cannot take the whole window down with it.
 func logPanic(scope string, recovered any) {
-	home, err := os.UserHomeDir()
+	dir, err := mygo.App.Path(mygo.PathLogs)
 	if err != nil {
 		return
 	}
-	dir := filepath.Join(home, ".xu", "logs")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}

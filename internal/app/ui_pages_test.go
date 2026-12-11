@@ -29,7 +29,6 @@ func TestRedesignedPagesRender(t *testing.T) {
 		want string
 		view func(*ui.Context, *ui.Theme)
 	}{
-		{"settings", "设置", a.settingsView},
 		{"batch", "批量命令", a.batchView},
 		{"forward", "端口转发", a.forwardView},
 	}
@@ -126,11 +125,12 @@ func TestPasswordIsOnlyUsedByPasswordAuth(t *testing.T) {
 func TestLightThemeApplies(t *testing.T) {
 	a := New()
 	a.settings.Theme = 2
+	a.openSettings()
 
 	var theme *ui.Theme
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme = a.applyTheme(c)
-		a.settingsView(c, theme)
+		a.settingsModal(c, theme)
 	}, 1280, 900)
 	tt.Frame()
 
