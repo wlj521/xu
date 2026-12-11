@@ -668,16 +668,18 @@ func (a *App) inspectorNetHead(c *ui.Context, t *ui.Theme, ts *termSession, ifac
 				TextColor(colMuted).NoWrap()
 			iconEl(c, iconChevron, 9, colMuted2)
 		})
-		sel.Menu(func(m *ui.Menu) {
-			if m.Item("全部网卡").Chosen() {
-				a.netIface[ts.ID] = ""
-			}
-			for _, in := range s.Interfaces {
-				in := in
-				if m.Item(in.Name).Chosen() {
-					a.netIface[ts.ID] = in.Name
+		withSoftMenu(c, func() {
+			sel.Menu(func(m *ui.Menu) {
+				if m.Item("全部网卡").Chosen() {
+					a.netIface[ts.ID] = ""
 				}
-			}
+				for _, in := range s.Interfaces {
+					in := in
+					if m.Item(in.Name).Chosen() {
+						a.netIface[ts.ID] = in.Name
+					}
+				}
+			})
 		})
 
 		ui.Text(c, "近 60 秒").FontSize(9.5).Font("Cascadia Code").TextColor(colMuted2).NoWrap()

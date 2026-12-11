@@ -326,7 +326,10 @@ func (a *App) applyTheme(c *ui.Context) *ui.Theme {
 	if !dark {
 		base = *ui.LightTheme()
 	}
-	base.Background = colBg
+	// Popup menus draw their panels with Theme.Background; the panel color
+	// keeps them in the same surface family as dialogs and side panels
+	// instead of cutting a darker hole into the terminal.
+	base.Background = colPanel
 	base.Surface = colPanel2
 	base.SurfaceHover = colSurfaceHover
 	base.SurfacePressed = colSurfacePressed
@@ -345,7 +348,9 @@ func (a *App) applyTheme(c *ui.Context) *ui.Theme {
 	base.Scrollbar = colScrollbar
 	base.ScrollbarWidth = 8
 	base.Radius = 8
-	base.Spacing = 3
+	// The fourth unit gives popup menus, switches and the other built-in
+	// widgets a little more room; the app's own layout sets its sizes.
+	base.Spacing = 4
 	base.FontSize = 11
 	base.Font = a.settings.UIFontFamily
 

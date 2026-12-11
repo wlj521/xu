@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 
 	"xu/internal/app"
@@ -43,6 +44,10 @@ func main() {
 			), 0o600)
 		}
 	}
+
+	// The app's own interface is Simplified Chinese; use the same language
+	// for MyGo's controls, menus and dialogs too.
+	mygo.App.SetLocale("zh-Hans")
 
 	a := app.New()
 

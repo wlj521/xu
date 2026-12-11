@@ -240,7 +240,9 @@ func (a *App) editorWindowView(c *ui.Context) {
 		}
 
 		es.state.Theme = a.editorTheme()
-		editor.View(c, es.state).Grow(1).FillWidth().AutoFocus()
+		withSoftMenu(c, func() {
+			editor.View(c, es.state).Grow(1).FillWidth().AutoFocus()
+		})
 	})
 }
 

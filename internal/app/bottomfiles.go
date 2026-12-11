@@ -99,9 +99,11 @@ func (a *App) bottomFileTable(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 				})
 			})
 			table.Grow(1)
-		})
-		table.ContextMenu(func(m *ui.Menu) {
-			a.fileBackgroundMenu(m, b, true)
+			// Attached inside the table's theme, like the cell menus, so the
+			// empty-area menu uses the same quiet highlight in both modes.
+			table.ContextMenu(func(m *ui.Menu) {
+				a.fileBackgroundMenu(m, b, true)
+			})
 		})
 		// Double clicks are also Submitted; the cell already opened the
 		// entry, so only the keyboard's Enter opens it here.
@@ -205,29 +207,31 @@ func (a *App) bottomPathBar(c *ui.Context, t *ui.Theme, b *fileBrowser) {
 			a.openRemoteTransferDialog(b)
 		}
 		more := paneIconButton(c, t, "bf-act-more", iconMore, "更多")
-		more.Menu(func(m *ui.Menu) {
-			if m.Item("新建文件").Chosen() {
-				a.promptNewFile(b, true)
-			}
-			if m.Item("新建文件夹").Chosen() {
-				a.promptMkdir(b, true)
-			}
-			if m.Item("重命名…").Chosen() {
-				a.promptRename(b, true)
-			}
-			if m.Item("删除").Chosen() {
-				a.deleteSelected(b, true)
-			}
-			m.Separator()
-			if m.Item("上传文件…").Chosen() {
-				a.uploadViaDialog(b)
-			}
-			if m.Item("上传文件夹…").Chosen() {
-				a.uploadFolderViaDialog(b)
-			}
-			if m.Item("下载所选").Chosen() {
-				a.downloadSelected(b)
-			}
+		withSoftMenu(c, func() {
+			more.Menu(func(m *ui.Menu) {
+				if m.Item("新建文件").Chosen() {
+					a.promptNewFile(b, true)
+				}
+				if m.Item("新建文件夹").Chosen() {
+					a.promptMkdir(b, true)
+				}
+				if m.Item("重命名…").Chosen() {
+					a.promptRename(b, true)
+				}
+				if m.Item("删除").Chosen() {
+					a.deleteSelected(b, true)
+				}
+				m.Separator()
+				if m.Item("上传文件…").Chosen() {
+					a.uploadViaDialog(b)
+				}
+				if m.Item("上传文件夹…").Chosen() {
+					a.uploadFolderViaDialog(b)
+				}
+				if m.Item("下载所选").Chosen() {
+					a.downloadSelected(b)
+				}
+			})
 		})
 	})
 }

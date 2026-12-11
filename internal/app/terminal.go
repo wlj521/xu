@@ -154,7 +154,10 @@ func terminalView(c *ui.Context, ts *termSession, autofocus bool) {
 	if ts.Term == nil {
 		return
 	}
-	view := terminal.View(c, ts.Term)
+	var view ui.Element
+	withSoftMenu(c, func() {
+		view = terminal.View(c, ts.Term)
+	})
 	if ts.onInput != nil {
 		view.ObserveInput(ts.onInput)
 	}

@@ -648,29 +648,31 @@ func (a *App) dockCommandsPanel(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, "批量命令").FontSize(10).FontWeight(600).TextColor(colMuted)
 			target := quietAction(c, t, "dock-batch-target",
 				fmt.Sprintf("目标 %d / %d", a.selectedBatchCount(), len(a.batchChoices)), iconServer, false)
-			target.Menu(func(m *ui.Menu) {
-				for i := range a.batchChoices {
-					i := i
-					ch := a.batchChoices[i]
-					label := ch.name
-					if ch.selected {
-						label = "✓ " + label
-					}
-					if m.Item(label).Chosen() {
-						a.batchChoices[i].selected = !a.batchChoices[i].selected
-					}
-				}
-				m.Separator()
-				if m.Item("全选").Chosen() {
+			withSoftMenu(c, func() {
+				target.Menu(func(m *ui.Menu) {
 					for i := range a.batchChoices {
-						a.batchChoices[i].selected = true
+						i := i
+						ch := a.batchChoices[i]
+						label := ch.name
+						if ch.selected {
+							label = "✓ " + label
+						}
+						if m.Item(label).Chosen() {
+							a.batchChoices[i].selected = !a.batchChoices[i].selected
+						}
 					}
-				}
-				if m.Item("全不选").Chosen() {
-					for i := range a.batchChoices {
-						a.batchChoices[i].selected = false
+					m.Separator()
+					if m.Item("全选").Chosen() {
+						for i := range a.batchChoices {
+							a.batchChoices[i].selected = true
+						}
 					}
-				}
+					if m.Item("全不选").Chosen() {
+						for i := range a.batchChoices {
+							a.batchChoices[i].selected = false
+						}
+					}
+				})
 			})
 			ui.Text(c, "").Grow(1)
 			if a.batchRunning {

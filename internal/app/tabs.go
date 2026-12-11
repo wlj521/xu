@@ -732,8 +732,10 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 						Label(fmt.Sprintf("标签页 %d：%s", i+1, title)).
 						Tooltip(fmt.Sprintf("标签页 %d · %s", i+1, title))
 					tabEl = styleTabUnderline(tabEl, active)
-					tabEl.ContextMenu(func(m *ui.Menu) {
-						a.tabContextMenu(m, tab)
+					withSoftMenu(c, func() {
+						tabEl.ContextMenu(func(m *ui.Menu) {
+							a.tabContextMenu(m, tab)
+						})
 					})
 					tabEl.Children(func() {
 						idxColor := colMuted2
@@ -838,14 +840,18 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme) {
 			}
 			splitAction := a.sessionAction(c, t, "ts-terminal-split", splitIcon, splitTip,
 				a.terminalSplit != nil && a.splitActive(), false)
-			splitAction.Menu(func(m *ui.Menu) { a.terminalSplitMenu(m) })
+			withSoftMenu(c, func() {
+				splitAction.Menu(func(m *ui.Menu) { a.terminalSplitMenu(m) })
+			})
 			{
 				tip := "同步输入"
 				if a.syncInputEnabled {
 					tip = fmt.Sprintf("同步输入已启用 · %d 个标签", a.syncInputCount())
 				}
 				syncAction := a.sessionAction(c, t, "ts-sync-input", iconKeyboard, tip, a.syncInputEnabled, false)
-				syncAction.Menu(func(m *ui.Menu) { a.syncInputMenu(m) })
+				withSoftMenu(c, func() {
+					syncAction.Menu(func(m *ui.Menu) { a.syncInputMenu(m) })
+				})
 			}
 			quickCmd := a.sessionAction(c, t, "ts-quick-commands", iconBolt,
 				"快捷命令", a.quickCmdOpen, false).Bind(&a.quickCmdAnchor)

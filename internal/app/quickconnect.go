@@ -236,17 +236,19 @@ func (a *App) quickCard(c *ui.Context, t *ui.Theme, p store.Profile) {
 		}
 	})
 
-	card.ContextMenu(func(m *ui.Menu) {
-		if m.Item("连接").Chosen() {
-			a.connectSavedProfile(p)
-		}
-		if m.Item("编辑连接").Chosen() {
-			a.editProfile(p)
-		}
-		m.Separator()
-		if m.Item("连接管理器").Chosen() {
-			a.openConnectionManager()
-		}
+	withSoftMenu(c, func() {
+		card.ContextMenu(func(m *ui.Menu) {
+			if m.Item("连接").Chosen() {
+				a.connectSavedProfile(p)
+			}
+			if m.Item("编辑连接").Chosen() {
+				a.editProfile(p)
+			}
+			m.Separator()
+			if m.Item("连接管理器").Chosen() {
+				a.openConnectionManager()
+			}
+		})
 	})
 	if card.Clicked() {
 		a.connectSavedProfile(p)
@@ -461,7 +463,9 @@ func (a *App) managerToolbar(c *ui.Context, t *ui.Theme) {
 		BorderWidth(0, 0, 1, 0).BorderColor(colLine).Children(func() {
 		qcSearchField(c, "mgr-search", &a.managerFilter, "搜索名称、主机、用户名或分组").Grow(1)
 		importButton := ghostAction(c, t, "mgr-import", "导入", iconDownload)
-		importButton.Menu(func(m *ui.Menu) { a.backupImportMenu(m) })
+		withSoftMenu(c, func() {
+			importButton.Menu(func(m *ui.Menu) { a.backupImportMenu(m) })
+		})
 		if ghostAction(c, t, "mgr-export", "导出", iconUpload).Clicked() {
 			a.exportBackup()
 		}
@@ -678,18 +682,20 @@ func (a *App) managerRow(c *ui.Context, t *ui.Theme, p store.Profile) {
 			}
 			miniTag(c, authLabel(p.AuthType), colMuted2)
 		})
-		main.ContextMenu(func(m *ui.Menu) {
-			if m.Item("连接").Chosen() {
-				a.connectSavedProfile(p)
-			}
-			if m.Item("编辑连接").Chosen() {
-				a.managerOpen = false
-				a.editProfile(p)
-			}
-			m.Separator()
-			if m.Item("删除连接").Chosen() {
-				a.removeProfile(p)
-			}
+		withSoftMenu(c, func() {
+			main.ContextMenu(func(m *ui.Menu) {
+				if m.Item("连接").Chosen() {
+					a.connectSavedProfile(p)
+				}
+				if m.Item("编辑连接").Chosen() {
+					a.managerOpen = false
+					a.editProfile(p)
+				}
+				m.Separator()
+				if m.Item("删除连接").Chosen() {
+					a.removeProfile(p)
+				}
+			})
 		})
 		if main.Clicked() {
 			a.managerSel = p.ID

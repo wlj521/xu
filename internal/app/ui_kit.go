@@ -19,6 +19,26 @@ func statusDot(c *ui.Context, color ui.Color, size float32) ui.Element {
 	return ui.Box(c).Size(size, size).Radius(size / 2).Background(color).Shrink(0)
 }
 
+// softMenuTheme is the window theme popup menus build under: a highlighted
+// row takes the quiet, translucent accent the file table uses, rather than
+// the saturated accent fill of primary controls.
+func softMenuTheme(t *ui.Theme) *ui.Theme {
+	th := *t
+	th.Accent = colAccentSoft
+	th.AccentText = colText
+	return &th
+}
+
+// withSoftMenu opens a menu target's menu under softMenuTheme, then puts
+// the window theme back. The target itself was built and styled already;
+// only the menu it opens takes the quieter highlight.
+func withSoftMenu(c *ui.Context, build func()) {
+	prev := c.Theme()
+	c.SetTheme(softMenuTheme(prev))
+	build()
+	c.SetTheme(prev)
+}
+
 func styleTabPill(b ui.Element, active bool) ui.Element {
 	b = b.Border(1, ui.Transparent)
 	switch {

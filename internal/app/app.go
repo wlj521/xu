@@ -508,7 +508,7 @@ func (a *App) View(c *ui.Context) {
 		a.openServerOverview()
 	}
 
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Fill().Background(colBg).Children(func() {
 		a.titleBar(c, t, bar)
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 			// The welcome launcher is full-width: the monitor column only
