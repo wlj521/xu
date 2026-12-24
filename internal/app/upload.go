@@ -6,8 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-
-	"github.com/egoist/mygo"
 )
 
 type uploadItem struct {
@@ -27,17 +25,7 @@ func (a *App) uploadFolderViaDialog(b *fileBrowser) {
 		a.fileErr = "需要 SSH 连接才能上传"
 		return
 	}
-
-	dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      a.win,
-		Title:       "选择要上传的文件夹",
-		ButtonLabel: "上传",
-		Directory:   true,
-	})
-	if err != nil || len(dirs) == 0 {
-		return
-	}
-	a.uploadPaths(b, dirs)
+	a.openUploadFolderDialog(b)
 }
 
 func (a *App) uploadDropped(b *fileBrowser, paths []string) {
@@ -67,6 +55,7 @@ func (a *App) uploadPathsTo(b *fileBrowser, paths []string, remoteDir string) {
 		a.fileErr = "远端目录无效"
 		return
 	}
+	a.rememberUploadSources(paths)
 
 	label := "上传 " + filepath.Base(paths[0])
 	if len(paths) > 1 {

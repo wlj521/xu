@@ -5,7 +5,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -415,12 +414,9 @@ func condLabel(cond bool, yes, no string) string {
 }
 
 func (a *App) uploadViaDialog(b *fileBrowser) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:    "选择要上传的文件",
-		Multiple: true,
-	})
-	if err != nil || len(paths) == 0 {
+	if b == nil || b.client == nil {
+		a.fileErr = "需要 SSH 连接才能上传"
 		return
 	}
-	a.uploadDropped(b, paths)
+	a.openUploadFilesDialog(b)
 }

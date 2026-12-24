@@ -983,6 +983,7 @@ func settingsNote(c *ui.Context, icon *ui.SVG, text string) {
 
 func (a *App) loadSettings() {
 	a.settings = defaultSettings()
+	a.uploadFolderHistory = nil
 	a.settingsFontSize = strconv.Itoa(a.settings.FontSize)
 	a.settingsScrollback = strconv.Itoa(a.settings.ScrollbackMB)
 
@@ -993,6 +994,7 @@ func (a *App) loadSettings() {
 	if err != nil {
 		return
 	}
+	a.loadUploadFolderHistory(values)
 
 	if v := values["terminal.font.family"]; v != "" {
 		a.settings.FontFamily = v

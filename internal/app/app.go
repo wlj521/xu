@@ -319,6 +319,24 @@ type App struct {
 	newEntryName    string
 	newEntryErr     string
 
+	// Upload folder picker, in the app's own dialog so its left rail can list
+	// recent upload folders and clicking one jumps straight to that folder.
+	uploadFolderOpen        bool
+	uploadFolderBrowser     *fileBrowser
+	uploadFolderDir         string
+	uploadFolderInput       string
+	uploadFolderChooseFiles bool
+	uploadFolderEntries     []uploadFolderEntry
+	uploadFolderHistory     []string
+	uploadFolderPlaces      []uploadPlace
+	uploadFolderDrives      []uploadPlace
+	uploadFolderSelected    map[string]bool
+	uploadFolderPathEdit    bool
+	uploadFolderPathPick    bool
+	uploadFolderPathWait    bool
+	uploadFolderPathFocus   ui.Handle
+	uploadFolderErr         string
+
 	transferTasks  []*transferTask
 	transferLog    []transferRecord
 	nextTransferID int64
@@ -586,6 +604,9 @@ func (a *App) View(c *ui.Context) {
 		}
 		if a.newEntryOpen {
 			a.newEntryModal(c, t)
+		}
+		if a.uploadFolderOpen {
+			a.uploadFolderModal(c, t)
 		}
 		if a.quickCmdEditOpen {
 			a.quickCommandModal(c, t)
